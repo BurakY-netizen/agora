@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Fake Codex CLI app-server (JSON-RPC over stdio), for tests only."""
+import json, os, sys, time
+args = [a for a in sys.argv[1:] if not a.startswith("-c") and "=" not in a]
+if args[:2] == ["login", "status"]:
+    print("Logged in using ChatGPT"); sys.exit(0)
+def send(x): print(json.dumps(x), flush=True)
+for line in sys.stdin:
+    p = json.loads(line); m = p.get("method"); i = p.get("id")
+    if m == "initialize": send({"id": i, "result": {}})
+    elif m == "account/read": send({"id": i, "result": {"account": {"type": "chatgpt"}}})
+    elif m in ("thread/start", "thread/resume"): send({"id": i, "result": {"thread": {"id": "t1"}}})
+    elif m == "turn/start":
+        prompt = p["params"]["input"][0]["text"]
+        with open(os.environ.get("FAKE_LOG", "/dev/null"), "a") as log:
+            log.write(json.dumps({"engine": "codex", "prompt": prompt}) + "\n")
+        send({"id": i, "result": {"turn": {"id": "u1"}}})
+        send({"method": "turn/started", "params": {"turn": {"id": "u1"}}})
+        time.sleep(float(os.environ.get("FAKE_DELAY", "0.3")))
+        with open("codex-output.md", "a") as f: f.write("taslak\n")
+        text = "Taslak hazır.\n\n## Teslim\nDurum: Kısmen\nDosyalar: codex-output.md\nNasıl kontrol ettim: okudum\nAçık sorular: başlık?\nÖğrendiklerim: -"
+        send({"method": "item/completed", "params": {"item": {"type": "agentMessage", "text": text}}})
+        send({"method": "thread/tokenUsage/updated", "params": {"threadId": "t1", "tokenUsage": {"total": {"inputTokens": 200, "outputTokens": 80}}}})
+        send({"method": "turn/completed", "params": {"turn": {"id": "u1", "status": "completed"}}})
