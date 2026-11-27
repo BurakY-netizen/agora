@@ -211,6 +211,54 @@ class CompanyTest(OpsTest):
         self.assertEqual(full["stages"][-1]["action"], "buffer")
 
 
+class OverviewTest(unittest.TestCase):
+    setUp = OpsTest.setUp
+    tearDown = OpsTest.tearDown
+    prompts = OpsTest.prompts
+
+    def test_auto_flow_runs_until_approval(self):
+        self.studio.importTeam()
+        flow = self.studio.plan("Oto", [dict(title="Yaz", agent="team-marketing"),
+                                        dict(title="Kontrol", agent="team-kontrolcu", deps=[0]),
+                                        dict(title="Onayla", agent="team-marketing", deps=[1], kind="approval")])
+        self.studio.flowAuto(flow, True)
+        end = time.time() + 20
+        while time.time() < end and self.studio.flowStatus(flow)[2]["state"] != "approve":
+            time.sleep(0.1)
+        self.assertEqual([s["state"] for s in self.studio.flowStatus(flow)], ["done", "done", "approve"])
+        kinds = [d["kind"] for d in self.studio.decisions({flow: self.studio.flowStatus(flow)})]
+        self.assertEqual(kinds[0], "approve")
+
+    def test_rejected_review_becomes_a_decision(self):
+        self.studio.importTeam()
+        (self.tmp / "fail").write_text("x")
+        flow = self.studio.plan("Red", [dict(title="Yaz", agent="team-marketing"),
+                                        dict(title="Kontrol", agent="team-kontrolcu", deps=[0]),
+                                        dict(title="Son", agent="team-marketing", deps=[1])])
+        self.studio.flowAuto(flow, True)
+        end = time.time() + 20
+        while time.time() < end and self.studio.flowStatus(flow)[1]["state"] != "rejected":
+            time.sleep(0.1)
+        st = self.studio.flowStatus(flow)
+        self.assertEqual(st[1]["state"], "rejected")
+        self.assertEqual(st[2]["state"], "blocked")
+        d = [x for x in self.studio.decisions({flow: st}) if x["kind"] == "rejected"][0]
+        self.assertEqual(d["sources"], [st[0]["task"]])
+
+    def test_chief_chat_gets_team_and_flow_help(self):
+        self.studio.addCompany()
+        key = self.studio.askChief("3 Reels hazırlat")
+        wait(self.studio, [key])
+        task = self.studio.data["tasks"][key]
+        self.assertTrue(task["chat"])
+        prompt = self.prompts()[-1]["prompt"]
+        self.assertIn("agora-flow", prompt)
+        self.assertIn("marketing-6", prompt)
+        self.assertNotIn("## Teslim", prompt)
+        self.assertIn("agora-flow", task["messages"][-1]["text"])
+        self.assertNotIn(key, [d.get("task") for d in self.studio.decisions({})])
+
+
 class ParseTest(unittest.TestCase):
     def test_handover_and_verdict(self):
         text = "x\n## Teslim\n**Durum:** Takıldı\n* Dosyalar: a.md, b.md\nÖğrendiklerim: ders\nKARAR: KALDI"

@@ -1,11 +1,20 @@
 <!doctype html>
-<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agora</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/office.css"><script defer src="/office.js"></script><script defer src="/company.js"></script><script defer src="/phone.js"></script><script defer src="/app.js"></script><script defer src="/ops.js"></script></head>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agora</title><link rel="stylesheet" href="/agora.css"><script defer src="/words.js"></script><script defer src="/agora.js"></script></head>
 <body>
-<header><div class="brand"><i class="mark" aria-hidden="true"><b></b><b></b><b></b></i>Agora</div><nav id="navigation" hidden></nav><div class="top"><button id="guide" class="plain"></button><button id="account" class="plain"></button><button id="prefs" class="plain"></button></div></header>
-<main>
-<div class="pagehead"><div><small id="where"></small><h1 id="heading"></h1></div><div class="actions"><button id="choose"></button><button id="newTask" class="primary"></button></div></div>
-<section id="welcome" class="welcome"><div><h2 id="welcomeTitle"></h2><p id="welcomeText"></p><div class="actions"><button id="marketing" class="primary"></button><button id="sample"></button></div></div><div class="scene" aria-hidden="true"><div class="window"><i></i></div><div class="shelf"></div><div class="lamp"></div><div class="screen"></div><div class="keyboard"></div><div class="cup"></div><div class="tabletop"></div><div class="leg a"></div><div class="leg b"></div><div class="chair"></div></div></section>
-<section id="firstGuide" class="firstGuide"></section><section id="people" hidden></section><section id="flows" hidden></section><section id="ops" hidden></section><section id="team"><div class="line"><h2 id="teamTitle"></h2><span class="muted" id="counts"></span></div><p class="helper" id="officeHint"></p><div id="officeFloor"></div><div id="desks"></div></section>
-<section id="board"><div class="toolbar"><div id="tabs" role="tablist"></div><button class="plain" id="refresh">↻</button></div><p class="tabHint" id="tabHint"></p><div class="context"><span id="context"></span><span id="taskStatus"></span></div><div id="requests"></div><div id="view"></div><div id="review" class="actions"></div></section>
-</main><dialog id="dialog"><form id="modalForm"><div class="line"><h2 id="modalTitle"></h2><button type="button" id="closeModal" class="plain" aria-label="Close">×</button></div><div id="modalBody"></div><div id="modalActions" class="actions"></div></form></dialog><div id="notice" role="status" hidden></div>
+<div class="app">
+ <aside class="side">
+  <div class="brand"><span class="mark" aria-hidden="true"><b></b><b></b><b></b></span>Agora</div>
+  <button id="projectBtn" class="project" type="button"><small id="projectLabel">Proje</small><strong id="projectName"></strong></button>
+  <nav id="nav" class="main" aria-label="Ana menü"></nav>
+  <button id="newTaskBtn" class="primary" type="button" hidden></button>
+  <div class="sideHead" id="workHead"></div>
+  <div id="work" class="work"></div>
+  <div id="foot" class="sideFoot"></div>
+ </aside>
+ <main id="main"></main>
+</div>
+<div id="scrim" class="scrim" hidden></div>
+<aside id="drawer" class="drawer" hidden aria-label="Ayrıntı"></aside>
+<dialog id="dialog"><form id="modalForm" method="dialog"><div class="dHead"><h2 id="modalTitle"></h2><button type="button" id="closeModal" class="ghost" aria-label="Kapat">×</button></div><div id="modalBody"></div><div id="modalActions"></div></form></dialog>
+<div id="notice" role="status" hidden></div>
 </body></html>

@@ -109,7 +109,7 @@ class Operations:
         ops.setdefault("queue", [])
         return ops
 
-    def operations(self, maxParallel=None, dailyLimit=None, rules=None, bufferMode=None):
+    def operations(self, maxParallel=None, dailyLimit=None, rules=None, bufferMode=None, chief=None):
         with self.lock:
             ops = self._ops()
             if maxParallel is not None:
@@ -124,6 +124,10 @@ class Operations:
                 if not isinstance(rules, str) or len(rules) > 8000:
                     raise StudioError("invalidSetting")
                 ops["rules"] = rules.strip()
+            if chief is not None:
+                if chief not in self.data["agents"]:
+                    raise StudioError("invalidSetting")
+                ops["chief"] = chief
             if bufferMode is not None:
                 if bufferMode not in ("draft", "scheduled"):
                     raise StudioError("invalidSetting")
@@ -171,7 +175,7 @@ class Operations:
             text = "\n".join(text.splitlines()[-40:])
         file.write_text(text + "\n", "utf-8")
 
-    def build_prompt(self, agent_key, title, context=""):
+    def build_prompt(self, agent_key, title, context="", chat=False):
         person = self.data["agents"][agent_key]
         suffix = "_en" if self.data["lang"] == "en" else ""
         parts = [self._ops()["rules"]]
@@ -188,9 +192,12 @@ class Operations:
         memory = self._memory_file(agent_key)
         if memory.is_file():
             parts.append("Önceki işlerinden notların:\n" + memory.read_text("utf-8")[-MEMORY_LIMIT:])
-        if person.get("reviewer"):
+        if person.get("reviewer") and not chat:
             parts.append(REVIEW)
-        parts.append(HANDOVER)
+        if chat:
+            parts.append("Şu an kullanıcıyla sohbet eden ekip yöneticisisin. Kısa, net ve Türkçe yaz. Dosya değiştirme.")
+        else:
+            parts.append(HANDOVER)
         if context:
             parts.append("Önceki adımlardan gelenler:\n" + context)
         parts.append("Görev:\n" + title)
@@ -374,3 +381,201 @@ class Operations:
                     pass
                 time.sleep(interval)
         threading.Thread(target=loop, daemon=True).start()
+
+
+# ----- Overview: step states, decisions, auto-run flows, chief chat ---------
+BUSY = ("starting", "running", "applying")
+CHIEF_IDS = ("team-chief-of-staff", "marketing-16", "cem")
+FLOW_HELP = (
+    "Kullanıcı yeni bir iş isterse ona uygun bir süreç öner. Önce düz Türkçe ile 2 3 cümlede ne önerdiğini anlat. "
+    "Sonra yanıtının en sonuna tek bir kod bloğu ekle, dili agora-flow olsun ve içi şu JSON olsun:\n"
+    '{"title": "Süreç adı", "brief": "Amaç ve kurallar", "steps": ['
+    '{"title": "Ne yapılacak", "agent": "<ekipteki id>", "after": [önceki adımların sıra numaraları, 0dan başlar]}, '
+    '{"title": "Onayla", "kind": "approval", "after": [..]}, {"title": "Buffera taslak ekle", "kind": "buffer", "after": [..]}]}\n'
+    "Sadece aşağıdaki ekip listesindeki id değerlerini kullan. İlk adımın after listesi boş olsun. Kontrol rolündeki kişileri "
+    "üretimden sonra kontrol adımı olarak koy. Kullanıcı sadece soru soruyorsa süreç önerme, kısa cevap ver.")
+
+
+class Overview:
+    def _receipt_valid(self, rec):
+        if not rec or rec.get("status") != "approved":
+            return False
+        tasks = self.data["tasks"]
+        return all(k in tasks and tasks[k]["revision"] == rev and tasks[k]["status"] in ("ready", "applied")
+                   for k, rev in rec.get("sources", []))
+
+    def flowStatus(self, key):
+        plan = self.data["flows"][key]
+        tasks = {t["step"]: t for t in self.data["tasks"].values() if t.get("flow") == key}
+        out = []
+        for i, step in enumerate(plan["stages"]):
+            t = tasks.get(i)
+            item = dict(task=t["id"] if t else None)
+            if step.get("kind") == "approval":
+                rec = (plan.get("deliveries") or {}).get(str(i))
+                if rec and rec.get("status") in ("draft", "scheduled"):
+                    item["state"] = "delivered"
+                elif self._receipt_valid(rec):
+                    item["state"] = "approved"
+                else:
+                    try:
+                        self.inputs(key, i)
+                        item["state"] = "approve"
+                    except StudioError as err:
+                        item["state"] = "blocked" if err.code in ("reviewFailed", "reviewStale") else "waiting"
+            elif t:
+                s = t["status"]
+                item["state"] = ("running" if s in BUSY else "needsYou" if s == "waiting" else "queued" if s == "queued"
+                                 else "done" if s in ("ready", "applied") else "rejected" if s == "rejected" else "problem")
+                if item["state"] == "done" and t.get("sources") is not None and any(
+                        k in self.data["tasks"] and self.data["tasks"][k]["revision"] != rev for k, rev in t["sources"]):
+                    item["state"] = "stale"
+            else:
+                try:
+                    self.inputs(key, i)
+                    item["state"] = "ready"
+                except StudioError as err:
+                    item["state"] = "blocked" if err.code in ("reviewFailed", "reviewStale") else "waiting"
+            out.append(item)
+        return out
+
+    def decisions(self, statuses):
+        project = self.data["project"]
+        tasks = [t for t in self.data["tasks"].values() if t["project"] == project and not t.get("chat")]
+        out = []
+        for t in tasks:
+            if t["status"] == "waiting" and t.get("requests"):
+                out.append(dict(kind="permission", task=t["id"], agent=t.get("agent"), title=t["title"]))
+            elif t["status"] == "rejected":
+                out.append(dict(kind="rejected", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow"),
+                                sources=[k for k, _ in t.get("sources") or []]))
+            elif t["status"] in ("failed", "interrupted"):
+                out.append(dict(kind="problem", task=t["id"], agent=t.get("agent"), title=t["title"]))
+            elif t["status"] == "ready" and not t.get("flow"):
+                out.append(dict(kind="review", task=t["id"], agent=t.get("agent"), title=t["title"]))
+            q = (t.get("handover") or {}).get("questions", "").strip()
+            if t["status"] == "ready" and q and q.lower().strip(". ") not in ("yok", "-", "—", "none", "boş") and not t.get("answered"):
+                out.append(dict(kind="question", task=t["id"], agent=t.get("agent"), title=t["title"], detail=q))
+        for key, items in statuses.items():
+            plan = self.data["flows"][key]
+            for i, item in enumerate(items):
+                step = plan["stages"][i]
+                if item["state"] == "approve":
+                    out.append(dict(kind="buffer" if step.get("action") == "buffer" else "approve", flow=key, step=i,
+                                    title=step["title"], detail=plan["title"]))
+                elif item["state"] == "ready" and not plan.get("auto"):
+                    out.append(dict(kind="start", flow=key, step=i, agent=step["agent"], title=step["title"], detail=plan["title"]))
+                elif item["state"] == "stale" and not plan.get("auto"):
+                    out.append(dict(kind="recheck", flow=key, step=i, task=item["task"], agent=step["agent"], title=step["title"], detail=plan["title"]))
+        order = ["permission", "approve", "buffer", "rejected", "question", "problem", "review", "recheck", "start"]
+        out.sort(key=lambda d: order.index(d["kind"]))
+        return out
+
+    def answered(self, key):
+        with self.lock:
+            task = self.data["tasks"].get(key)
+            if not task:
+                raise StudioError("missing")
+            task["answered"] = True
+            self.save()
+
+    def flowAuto(self, flow, on):
+        with self.lock:
+            plan = self.data["flows"].get(flow)
+            if not plan or plan["project"] != self.data["project"]:
+                raise StudioError("missing")
+            plan["auto"] = bool(on)
+            self.save()
+        if on:
+            self._autoflow()
+
+    def startReady(self, flow):
+        started = []
+        with self.lock:
+            plan = self.data["flows"].get(flow)
+            if not plan:
+                raise StudioError("missing")
+            for i, item in enumerate(self.flowStatus(flow)):
+                if item["state"] == "ready":
+                    started.append(self.advance(flow, i))
+        return started
+
+    def _autoflow(self):
+        with self.lock:
+            for key, plan in list(self.data["flows"].items()):
+                if not plan.get("auto") or not Path(plan["project"]).is_dir():
+                    continue
+                if plan["project"] != self.data["project"]:
+                    continue
+                for i, item in enumerate(self.flowStatus(key)):
+                    try:
+                        if item["state"] == "ready":
+                            self.advance(key, i)
+                        elif item["state"] == "stale":
+                            self.message(item["task"], "Kontrol ettiğin teslim güncellendi. Yeniden kontrol et.")
+                    except StudioError:
+                        pass
+
+    # chief chat
+    def chiefId(self):
+        ops = self._ops()
+        agents = self.data["agents"]
+        if ops.get("chief") in agents:
+            return ops["chief"]
+        visible = [k for k, a in agents.items() if not a.get("project") or a["project"] == self.data["project"]]
+        for key in CHIEF_IDS:
+            if key in visible:
+                return key
+        return visible[0] if visible else None
+
+    def _team_brief(self):
+        lines = ["Ekip (id · ad · rol · araç · kontrol):"]
+        for key, a in self.data["agents"].items():
+            if a.get("project") and a["project"] != self.data["project"]:
+                continue
+            if key.startswith("marketing-") and not (self.data.get("marketingTeams") or {}).get(self.data["project"]) \
+                    and self.data.get("marketingProject") != self.data["project"]:
+                continue
+            lines.append("* " + key + " · " + a["name"] + " · " + (a.get("role") or "") + " · " + a.get("engine", "codex")
+                         + (" · kontrolcü" if a.get("reviewer") else ""))
+        flows = [f for f in self.data["flows"].values() if f["project"] == self.data["project"]]
+        if flows:
+            lines.append("Mevcut süreçler:")
+            for f in flows:
+                states = [s["state"] for s in self.flowStatus(f["id"])]
+                lines.append("* " + f["title"] + ": " + str(states.count("done") + states.count("approved") + states.count("delivered"))
+                             + "/" + str(len(states)) + " adım bitti")
+        return "\n".join(lines)
+
+    def askChief(self, text):
+        if not text or not text.strip():
+            raise StudioError("empty")
+        with self.lock:
+            if not self.data["project"]:
+                raise StudioError("pickProject")
+            chief = self.chiefId()
+            if not chief:
+                raise StudioError("missing")
+            chats = self.data.setdefault("chiefChats", {})
+            key = chats.get(self.data["project"])
+            task = self.data["tasks"].get(key) if key else None
+            context = "Güncel durum:\n" + self._team_brief()
+            if task and task["status"] not in BUSY + ("queued", "waiting"):
+                return self.message(key, context + "\n\nKullanıcının yeni mesajı:\n" + text.strip()) or key
+            if task:
+                raise StudioError("busy")
+            engine = self.data["agents"][chief].get("engine", "claude")
+            if engine == "claude" and self.claude_account != "connected" and self.account == "connected":
+                engine = "codex"
+            elif engine == "codex" and self.account != "connected" and self.claude_account == "connected":
+                engine = "claude"
+            self.data["agents"][chief].setdefault("chiefNote", True)
+            key = self._create(text.strip(), engine, None, chief, context=context + "\n\n" + FLOW_HELP, chat=True)
+            chats[self.data["project"]] = key
+            self.save()
+            return key
+
+    def newChiefChat(self):
+        with self.lock:
+            self.data.setdefault("chiefChats", {}).pop(self.data["project"], None)
+            self.save()

@@ -74,7 +74,7 @@ class Application(LocalHandler):
         name = urlsplit(self.path).path
         if getattr(self.server,"remote",False) and name.startswith("/view/"):
             return self.mobile_preview(name)
-        if name not in ("/", "/app.js", "/style.css", "/office.js", "/office.css", "/portraits.webp", "/company.js", "/phone.js", "/ops.js"):
+        if name not in ("/", "/app.js", "/style.css", "/office.js", "/office.css", "/portraits.webp", "/company.js", "/phone.js", "/ops.js", "/agora.js", "/agora.css", "/words.js"):
             return self.send_error(404)
         name = "index.html" if name == "/" else name[1:]
         path = ROOT / "ui" / name
@@ -126,7 +126,7 @@ class Application(LocalHandler):
                 self.send(b'{"error":"pairRequired"}',"application/json",status=401)
                 return
             allowed = {"state", "settings", "example", "pick", "create", "message", "diff",
-                       "apply", "answer", "stop", "login", "renew", "profile", "plan", "advance", "connection", "approveStage", "reviewStage", "marketing", "addMarketingTeam", "addCompany", "publicationText", "newProject", "reopen", "bufferChannels", "bufferConnect", "bufferReview", "bufferSend", "operations", "opsState", "importTeam", "agentMemory", "clearMemory", "schedule", "unschedule", "dequeue"}
+                       "apply", "answer", "stop", "login", "renew", "profile", "plan", "advance", "connection", "approveStage", "reviewStage", "marketing", "addMarketingTeam", "addCompany", "publicationText", "newProject", "reopen", "bufferChannels", "bufferConnect", "bufferReview", "bufferSend", "operations", "opsState", "importTeam", "agentMemory", "clearMemory", "schedule", "unschedule", "dequeue", "flowAuto", "startReady", "askChief", "newChiefChat", "answered"}
             if remote and method=="pair":
                 result=self.server.pair(args.get("code"))
             elif method in ("phoneStatus","phoneStart","phoneStop","phoneCode") and not remote:

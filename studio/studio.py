@@ -15,7 +15,7 @@ import provider
 import tempfile
 import marketing
 from publishing import Publishing
-from ops import Operations, parse_handover, parse_verdict, REVIEW
+from ops import Operations, Overview, parse_handover, parse_verdict, REVIEW
 import workspace
 from workspace import StudioError
 
@@ -23,7 +23,7 @@ from workspace import StudioError
 from team import Team, default_team
 
 
-class Studio(Team, Publishing, Operations):
+class Studio(Team, Publishing, Operations, Overview):
     def __init__(self, home):
         self.home = Path(home)
         self.home.mkdir(parents=True, exist_ok=True)
@@ -81,7 +81,11 @@ class Studio(Team, Publishing, Operations):
                 result["flowProjects"].setdefault(flow["project"], []).append(flow["title"])
             result["flows"] = [f for f in result["flows"].values() if f["project"] == result["project"]]
             result.pop("ops", None)
-            return dict(result, account=self.account, claude=self.claude_account, ops=self.opsState())
+            statuses = {f["id"]: self.flowStatus(f["id"]) for f in result["flows"]}
+            chats = self.data.get("chiefChats", {})
+            return dict(result, account=self.account, claude=self.claude_account, ops=self.opsState(),
+                        flowStatus=statuses, decisions=self.decisions(statuses), chief=self.chiefId(),
+                        chiefTask=chats.get(result["project"]))
 
     def select(self, path):
         if not path:
@@ -215,7 +219,7 @@ class Studio(Team, Publishing, Operations):
                 raise StudioError("missing")
             return self._create(text, engine, parent, agent)
 
-    def _create(self, text, engine, parent, agent, flow=None, step=None, context="", others=(), project=None):
+    def _create(self, text, engine, parent, agent, flow=None, step=None, context="", others=(), project=None, chat=False):
         title = text.strip()
         if not title:
             raise StudioError("empty")
@@ -257,11 +261,11 @@ class Studio(Team, Publishing, Operations):
                     base = previous["base"]
             task = dict(id=key, parents=([parent] if parent else [])+[p["id"] for p in others], agent=agent, flow=flow, step=step, engine=engine, parent=parent, title=title, project=str(source), folder=str(folder), base=base,
                         head=head, branch=branch, status="starting", thread="", requests=[], activity="",
-                        messages=[], created=time.time(), revision=0)
+                        messages=[], created=time.time(), revision=0, chat=chat)
             self.data["tasks"][key] = task
-            if agent and self.data["agents"][agent].get("reviewer"):
+            if agent and self.data["agents"][agent].get("reviewer") and not chat:
                 task["sources"] = [[p["id"], p["revision"]] for p in ([previous] if previous else []) + list(others)]
-            prompt = self.build_prompt(agent, title, context) if agent else self._ops()["rules"] + "\n\n" + title
+            prompt = self.build_prompt(agent, title, context, chat=chat) if agent else self._ops()["rules"] + "\n\n" + title
             self.start(task, title, prompt)
             return key
 
@@ -294,7 +298,7 @@ class Studio(Team, Publishing, Operations):
                 final = next((m["text"] for m in reversed(task["messages"]) if m["role"] == "agent"), "")
                 if state == "ready":
                     task["handover"] = parse_handover(final)
-                    if task.get("agent") and self.data["agents"].get(task["agent"], {}).get("reviewer"):
+                    if task.get("agent") and not task.get("chat") and self.data["agents"].get(task["agent"], {}).get("reviewer"):
                         task["verdict"] = parse_verdict(final) or "missing"
                         if task["verdict"] != "pass":
                             state = "rejected"
@@ -304,6 +308,10 @@ class Studio(Team, Publishing, Operations):
                 self.save()
             if not self.closing:
                 self._pump()
+                try:
+                    self._autoflow()
+                except Exception:
+                    pass
         update(status="starting", requests=[], activity="")
         if not logged:
             log("user", text)
@@ -328,8 +336,8 @@ class Studio(Team, Publishing, Operations):
                 if task.get("sources") is not None:
                     task["sources"] = [[k, self.data["tasks"][k]["revision"]] for k, _ in task["sources"] if k in self.data["tasks"]]
                     task.pop("verdict", None)
-                reminder = [text, "Yanıtını yine ## Teslim bloğuyla bitir."]
-                if task.get("agent") and self.data["agents"].get(task["agent"], {}).get("reviewer"):
+                reminder = [text] if task.get("chat") else [text, "Yanıtını yine ## Teslim bloğuyla bitir."]
+                if task.get("agent") and not task.get("chat") and self.data["agents"].get(task["agent"], {}).get("reviewer"):
                     reminder.append(REVIEW)
                 self.start(task, text, "\n\n".join(reminder))
                 return
