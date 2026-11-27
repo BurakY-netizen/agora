@@ -22,7 +22,7 @@ Yapay zekâ ajanlarından oluşan bir ekibi Mac'inden yönetmek için masaüstü
 ![Süreçler](docs/surecler.png)
 
 ## Kurulum (Mac, Apple silikon veya Intel)
-1. [Releases](../../releases) sayfasından `Agora-0.5-mac.zip` dosyasını indir, çift tıklayıp aç
+1. [Agora-0.5-mac.zip](https://github.com/BurakY-netizen/agora/raw/main/indir/Agora-0.5-mac.zip) dosyasını indir, çift tıklayıp aç
 2. `Agora.app`'i Uygulamalar klasörüne sürükle
 3. İlk açılışta macOS "geliştiricisi doğrulanamadı" der: uygulamaya sağ tıkla, **Aç**'ı seç. Uygulama Apple tarafından imzalanmadı
 4. Gerekenler: Python 3 (macOS ile gelir), Git ve en az bir ajan motoru:
@@ -40,4 +40,4 @@ Erken sürüm (0.5). Codex ile gerçek görevler denendi. Claude Code yolu test 
 
 ---
 
-**English:** Agora is a local Mac app to run a team of AI agents (Codex or Claude Code) with workflows, independent review gates, a parallel task limit, usage tracking, schedules and per agent memory. Download the zip from Releases, right click and Open on first launch.
+**English:** Agora is a local Mac app to run a team of AI agents (Codex or Claude Code) with workflows, independent review gates, a parallel task limit, usage tracking, schedules and per agent memory. Download indir/Agora-0.5-mac.zip, right click and Open on first launch.
