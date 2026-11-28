@@ -95,7 +95,10 @@ function stepReason(f,i,info){
     case "approve":return T("Önceki adımlar bitti. Devam etmesi için onayın gerekiyor.","Earlier steps are done. Needs your approval.");
     case "approved":return T("Onayladın.","You approved it.");
     case "delivered":return T("Buffer'a taslak olarak eklendi.","Added to Buffer as a draft.");
-    case "rejected":return T("Kontrolcü bu işi geçirmedi.","The reviewer did not pass this.");
+    case "rejected":{const r=x?.fixRounds||0;const fixing=(x?.sources||[]).some(([k])=>{const z=state.tasks.find(t=>t.id===k);return z&&(busy(z.status)||z.status==="queued")});
+      if(fixing)return T("Geçirmedi. ","Did not pass. ")+[...new Set((x.sources||[]).map(([k])=>who(state.tasks.find(t=>t.id===k)?.agent)))].join(", ")+T(" notlara göre düzeltiyor, bitince yeni dosyalarla yeniden kontrol edilecek (tur "," is fixing it. It is rechecked with the new files after (round ")+r+"/2).";
+      if(f.auto&&r<2)return T("Geçirmedi. Notlar düzeltme için geri gönderildi, düzelince yeniden kontrol edecek (","Did not pass. Notes went back for fixes, it rechecks after (")+(r||1)+"/2).";
+      return f.auto?T("İki düzeltme turundan sonra da geçirmedi. Karar senin: notları oku, düzeltmeye gönder ya da süreci düzenle.","Still failing after two rounds. Your call: read the notes, send back or edit the workflow."):T("Kontrolcü bu işi geçirmedi. Notları okuyup düzeltmeye gönderebilirsin.","The reviewer did not pass this. Read the notes and send it back.")}
     case "blocked":return T("Önceki iş kontrolden geçmedi. Düzeltilince devam eder.","An earlier step failed review. Continues after the fix.");
     case "stale":return T("Kontrol ettiği iş değişti, yeniden kontrol edecek.","The work changed. It will check again.");
     case "problem":return x?.status==="stopped"?T("Durduruldu. Yeniden başlatabilirsin.","Stopped. You can restart it."):x?.status==="interrupted"?T("Agora kapanınca yarıda kaldı. Yeniden başlatabilirsin.","Interrupted when Agora closed. Restart it."):T("Bir hata oldu. Yeniden başlatabilirsin.","Something went wrong. Restart it.");
@@ -126,6 +129,7 @@ function shell(){
   });
   pl.replaceChildren(...items,button(T("+ Yeni proje","+ New project"),projectMenu,"ghost newProj"));
   $("projHead").textContent=T("Projeler","Projects");
+  const help=$("helpBtn");help.textContent=T("Agora nasıl çalışır?","How Agora works");help.onclick=showHelp;
   const set=$("settingsBtn");set.textContent=T("Ayarlar","Settings");set.classList.toggle("on",page==="settings");set.onclick=()=>go("settings");
   const acc=(name,s)=>st(s==="connected"?"done":"problem",name+" "+(s==="connected"?T("bağlı","connected"):T("bağlı değil","not connected")));
   $("foot").replaceChildren(acc("ChatGPT",state.account),acc("Claude",state.claude));
@@ -165,6 +169,21 @@ function welcome(){
   const r=el("div","row");r.append(button(T("Proje oluştur","Create a project"),projectMenu,"primary"));c.append(r);return [head("Agora"),c];
 }
 
+/* ---------- help ---------- */
+function showHelp(){
+  const items=[
+    [T("Proje","Project"),T("Bir iş alanı. Kendi ekibi, süreçleri ve Mac'inde bir klasörü olur. Yeni projeler Belgeler › Agora içinde açılır. Panodaki \"Proje klasörünü aç\" klasörü Finder'da gösterir.","A work area with its own team, workflows and a folder on your Mac. New projects live in Documents › Agora.")],
+    [T("Ajan","Agent"),T("Ekibindeki bir kişi. Bir rolü ve talimatı var. İşi Claude ya da Codex yapar, senin hesabınla.","A team member with a role and instructions. Claude or Codex does the work with your account.")],
+    [T("Süreç","Workflow"),T("İşin kimden kime geçtiği. Aşama aşama ilerler, aynı aşamadaki işler aynı anda yapılır. Otomatik yürüt açıksa hazır olan adım kendiliğinden başlar.","How work passes between people, stage by stage. With auto on, ready steps start by themselves.")],
+    [T("Dosyalar nerede?","Where are the files?"),T("Her iş, projenin ayrı bir kopyasında çalışır. Böylece bir ajan projeni bozamaz. Bir işin dosyalarını görmek için işi aç, \"Dosyaları göster\"e bas. Beğendiysen \"Proje klasörüne kaydet\" ile asıl klasöre kopyalanır.","Each task works in its own copy of the project so it cannot break it. Open a task and press Show files. Save to project folder copies them into the real folder.")],
+    [T("Sonraki adım ne görür?","What does the next step see?"),T("Önceki adımın yazdığı dosyaları ve son mesajını. Bu yüzden süreçteki herkes aynı dosyalar üzerinde ilerler.","The files and last message of the earlier steps.")],
+    [T("Kontrol","Review"),T("Kontrolcü bir işi geçirmezse, otomatik modda notlar işi yapan kişiye gider ve düzeltir, sonra yeniden kontrol edilir. İki turda da geçmezse karar sana gelir.","If a reviewer fails a step, in auto mode the notes go back for fixes and it is checked again. After two rounds you decide.")],
+    [T("Senden bekleyenler","Waiting for you"),T("Sadece senin yapabileceğin şeyler: izin, onay, soru, yarıda kalan iş. Her birinin yanında tek düğme var.","Only things you must do: permissions, approvals, questions, stopped work.")],
+    [T("Güvenlik","Safety"),T("Ajanlar para harcamaz, hiçbir şey yayınlamaz. Buffer'a sadece taslak eklenir, onu da sen onaylarsın.","Agents never spend money or publish. Buffer gets drafts only, after your approval.")]];
+  const list=el("dl","handover");for(const [k,v] of items)list.append(el("dt","",k),el("dd","",v));
+  modal(T("Agora nasıl çalışır?","How Agora works"),[list],[button(T("Anladım","Got it"),close,"primary")]);
+}
+
 /* ---------- board ---------- */
 function flowNow(f){
   const st=state.flowStatus?.[f.id]||[];const done=st.filter(x=>["done","approved","delivered"].includes(x.state)).length;
@@ -177,7 +196,7 @@ function boardPage(){
   const decs=state.decisions||[],flows=[...state.flows].reverse();
   const working=state.tasks.filter(x=>!x.chat&&(busy(x.status)||x.status==="queued")).length;
   const parts=[decs.length?decs.length+T(" iş senden karar bekliyor"," things need you"):T("Senden bekleyen bir şey yok","Nothing needs you"),working?working+T(" iş çalışıyor"," working"):T("şu an çalışan iş yok","nothing running")];
-  const out=[head(projectName(),parts.join(" · "),button(T("Tek görev ver","Single task"),()=>newTask(),"ghost"))];
+  const out=[head(projectName(),parts.join(" · "),...(onPhone?[]:[button(T("Proje klasörünü aç","Open project folder"),async()=>{await api("reveal",{})},"ghost")]),button(T("Tek görev ver","Single task"),()=>newTask(),"ghost"))];
   out.push(askBar());
   const s1=sec(T("Senden bekleyenler","Waiting for you"));const list=el("div","stack");
   list.append(...(decs.length?groupedDecisions(decs):[el("p","calm",T("Şu an senin yapman gereken bir şey yok.","There is nothing you need to do right now."))]));s1.append(list);out.push(s1);
@@ -293,7 +312,7 @@ function decisionCard(d){
   if(d.kind==="problem"){const why=x?.status==="stopped"?T("Durduruldu.","It was stopped."):x?.status==="interrupted"?T("Agora kapanınca yarıda kaldı.","Interrupted when Agora closed."):T("Bir hata oldu.","An error occurred.");
     return dcard("bad",av(a),T("Durdu","Stopped")+" · "+where,who(d.agent)+T(" işini bitiremedi"," could not finish"),d.title+" · "+why,[button(T("Yeniden başlat","Restart"),async()=>{await api("message",{key:d.task,text:T("Kaldığın yerden devam et.","Continue where you left off.")});await sync(true)},"primary"),button(T("Aç","Open"),open,"ghost")])}
   if(d.kind==="review")return dcard("calm",av(a),T("Teslim","Delivery")+" · "+where,who(d.agent)+T(" işini bitirdi"," finished"),d.title,[button(T("Sonucu gör","See result"),open,"primary")]);
-  if(d.kind==="recheck")return dcard("you",av(a),T("Kontrol","Review")+" · "+where,who(d.agent)+T(" yeniden kontrol etmeli"," should check again"),d.title,[button(T("Yeniden kontrol ettir","Ask for a new check"),async()=>{await api("message",{key:d.task,text:T("Kontrol ettiğin iş güncellendi. Yeniden kontrol et.","The work changed. Check again.")});await sync(true)},"primary")]);
+  if(d.kind==="recheck")return dcard("you",av(a),T("Kontrol","Review")+" · "+where,who(d.agent)+T(" yeniden kontrol etmeli"," should check again"),d.title,[button(T("Yeniden kontrol ettir","Ask for a new check"),async()=>{await api("recheck",{flow:d.flow,index:d.step});await sync(true)},"primary")]);
   return dcard("calm",av(a),d.kind,d.title,"",[]);
 }
 async function sendBack(d){
@@ -339,7 +358,7 @@ function renderDrawer(){
   const foot=el("div","drawerFoot");
   if(busy(x.status))foot.append(button(T("Durdur","Stop"),async()=>{await api("stop",{key:x.id});await sync(true)},"danger"));
   else if(x.status==="queued")foot.append(button(T("Sıradan çıkar","Remove from queue"),async()=>{await api("dequeue",{key:x.id});await sync(true)}));
-  else if(x.status!=="applied"){foot.append(button(T("Önizle","Preview"),async()=>{const url=await api("preview",{key:x.id});if(!url){notice(T("Bu iş için web önizlemesi yok.","No web preview for this task."));return}const fr=el("iframe");fr.sandbox="allow-scripts";fr.src=url;modal(T("Önizleme","Preview"),[fr],[button(T("Kapat","Close"),close,"primary")],true)},"ghost"),button(T("Başka ajana ver","Hand off"),()=>newTask(x.id)),button(T("Proje klasörüne kaydet","Save to project folder"),()=>confirmApply(x),"primary"))}
+  else if(x.status!=="applied"){foot.append(...(onPhone?[]:[button(T("Dosyaları göster","Show files"),async()=>{await api("reveal",{key:x.id})},"ghost")]),button(T("Önizle","Preview"),async()=>{const url=await api("preview",{key:x.id});if(!url){notice(T("Bu iş için web önizlemesi yok.","No web preview for this task."));return}const fr=el("iframe");fr.sandbox="allow-scripts";fr.src=url;modal(T("Önizleme","Preview"),[fr],[button(T("Kapat","Close"),close,"primary")],true)},"ghost"),button(T("Başka ajana ver","Hand off"),()=>newTask(x.id)),button(T("Proje klasörüne kaydet","Save to project folder"),()=>confirmApply(x),"primary"))}
   d.replaceChildren(hd,body,foot);
 }
 function requestBox(x,r){

@@ -62,6 +62,10 @@ class Studio(Team, Publishing, Operations, Overview):
         self._ops()
         self.save()
         self._pump()
+        try:
+            self._autoflow()  # pick up auto workflows that were waiting when Agora closed
+        except Exception:
+            pass
 
     def save(self):
         tmp = self.file.with_suffix(".tmp")
@@ -141,7 +145,7 @@ class Studio(Team, Publishing, Operations, Overview):
         if not name or len(name)>72 or any(c in name for c in '/\\<>:"|?*') or name.startswith(".") or name.endswith(".") or any(ord(c)<32 for c in name):
             raise StudioError("projectName")
         with self.lock:
-            folder=self.home/"Projects"/name
+            folder=(Path.home()/"Documents"/"Agora" if sys.platform=="darwin" and not os.environ.get("IMECE_DATA_DIR") else self.home/"Projects")/name
             if folder.exists():
                 raise StudioError("projectExists")
             folder.parent.mkdir(exist_ok=True)

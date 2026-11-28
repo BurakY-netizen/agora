@@ -126,7 +126,7 @@ class Application(LocalHandler):
                 self.send(b'{"error":"pairRequired"}',"application/json",status=401)
                 return
             allowed = {"state", "settings", "example", "pick", "create", "message", "diff",
-                       "apply", "answer", "stop", "login", "renew", "profile", "plan", "advance", "connection", "approveStage", "reviewStage", "marketing", "addMarketingTeam", "addCompany", "publicationText", "newProject", "reopen", "bufferChannels", "bufferConnect", "bufferReview", "bufferSend", "operations", "opsState", "importTeam", "agentMemory", "clearMemory", "schedule", "unschedule", "dequeue", "flowAuto", "startReady", "askChief", "newChiefChat", "answered"}
+                       "apply", "answer", "stop", "login", "renew", "profile", "plan", "advance", "connection", "approveStage", "reviewStage", "marketing", "addMarketingTeam", "addCompany", "publicationText", "newProject", "reopen", "bufferChannels", "bufferConnect", "bufferReview", "bufferSend", "operations", "opsState", "importTeam", "agentMemory", "clearMemory", "schedule", "unschedule", "dequeue", "flowAuto", "startReady", "askChief", "newChiefChat", "answered", "reveal", "recheck"}
             if remote and method=="pair":
                 result=self.server.pair(args.get("code"))
             elif method in ("phoneStatus","phoneStart","phoneStop","phoneCode") and not remote:

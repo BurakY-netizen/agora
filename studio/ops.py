@@ -1,6 +1,9 @@
 """Operations layer: team import, agent memory, handovers, independent review,
 parallel-task limit with a queue, usage tracking, daily caps and schedules."""
 import datetime
+import os
+import subprocess
+import sys
 import json
 import re
 import threading
@@ -32,7 +35,8 @@ HANDOVER = (
 REVIEW = (
     "Bu adımda bağımsız kontrolcüsün. Önceki adımların teslimini brief ile karşılaştır. "
     "Dosyaları düzeltme, sadece kanıtla raporla. Teslim bloğundan sonra en son satıra "
-    "tek başına ya 'KARAR: GEÇTİ' ya da 'KARAR: KALDI' yaz."
+    "tek başına ya 'KARAR: GEÇTİ' ya da 'KARAR: KALDI' yaz. Sadece kendi çalışma klasöründeki dosyalara bak, notlarında git "
+    "komutu ya da commit kimliği yazma. Düzeltmesi gereken her şeyi dosya adı ve satırıyla, kısa maddeler halinde yaz."
 )
 
 STATUS_WORDS = {"tamam": "done", "kısmen": "partial", "kismen": "partial", "takıldı": "blocked", "takildi": "blocked"}
@@ -427,7 +431,7 @@ class Overview:
                 s = t["status"]
                 item["state"] = ("running" if s in BUSY else "needsYou" if s == "waiting" else "queued" if s == "queued"
                                  else "done" if s in ("ready", "applied") else "rejected" if s == "rejected" else "problem")
-                if item["state"] == "done" and t.get("sources") is not None and any(
+                if item["state"] in ("done", "rejected") and t.get("sources") is not None and any(
                         k in self.data["tasks"] and self.data["tasks"][k]["revision"] != rev for k, rev in t["sources"]):
                     item["state"] = "stale"
             else:
@@ -441,12 +445,13 @@ class Overview:
 
     def decisions(self, statuses):
         project = self.data["project"]
-        tasks = [t for t in self.data["tasks"].values() if t["project"] == project and not t.get("chat")]
+        tasks = [t for t in self.data["tasks"].values() if t["project"] == project and not t.get("chat") and not t.get("superseded")]
         out = []
         for t in tasks:
             if t["status"] == "waiting" and t.get("requests"):
                 out.append(dict(kind="permission", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow")))
-            elif t["status"] == "rejected":
+            elif t["status"] == "rejected" and not (t.get("flow") and (self.data["flows"].get(t["flow"]) or {}).get("auto")
+                                                    and t.get("fixRounds", 0) < self.FIX_ROUNDS):
                 out.append(dict(kind="rejected", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow"),
                                 sources=[k for k, _ in t.get("sources") or []]))
             elif t["status"] in ("failed", "interrupted") or (t["status"] == "stopped" and t.get("flow")):
@@ -509,12 +514,77 @@ class Overview:
                     continue
                 for i, item in enumerate(self.flowStatus(key)):
                     try:
-                        if item["state"] == "ready":
+                        if item["state"] == "rejected":
+                            self._send_back(item["task"])
+                        elif item["state"] == "ready":
                             self.advance(key, i)
                         elif item["state"] == "stale":
-                            self.message(item["task"], "Kontrol ettiğin teslim güncellendi. Yeniden kontrol et.")
+                            self.recheck(key, i)
                     except StudioError:
                         pass
+
+    FIX_ROUNDS = 2
+
+    def _send_back(self, review_key):
+        """Auto mode: give the reviewer's notes to the people whose work failed, at most FIX_ROUNDS times."""
+        review = self.data["tasks"][review_key]
+        if review.get("fixRounds", 0) >= self.FIX_ROUNDS:
+            return
+        sources = [self.data["tasks"].get(k) for k, _ in review.get("sources") or []]
+        sources = [t for t in sources if t]
+        if not sources or any(t["status"] not in ("ready", "applied") for t in sources):
+            return
+        notes = next((m["text"] for m in reversed(review["messages"]) if m["role"] == "agent"), "")
+        review["fixRounds"] = review.get("fixRounds", 0) + 1
+        self.save()
+        for t in sources:
+            self.message(t["id"], "Kontrolcünün notları:\n" + notes + "\n\nBu notlara göre işini düzelt. Sadece kendi çalışma klasöründeki dosyaları güncelle. "
+                         "Kontrolcünün klasörüne ya da başka bir klasöre bakma, ona ihtiyacın yok: notlardaki dosya adları senin klasöründeki dosyalardır.")
+
+    def recheck(self, flow, index):
+        """Run a review step again on a fresh copy of the current work.
+
+        The old review task keeps its own (outdated) copy of the files, so asking it again would review stale
+        files. Instead the old task is kept for history and a new task is created from the producers' latest files."""
+        with self.lock:
+            old = next((t for t in self.data["tasks"].values()
+                        if t.get("flow") == flow and t.get("step") == index), None)
+            if not old:
+                raise StudioError("missing")
+            if old["status"] in BUSY + ("queued", "waiting"):
+                raise StudioError("busy")
+            old["step"] = None
+            old["superseded"] = True
+            old["supersededStep"] = index
+            try:
+                key = self.advance(flow, index)
+            except StudioError:
+                old["step"] = index
+                old.pop("superseded", None)
+                raise
+            self.data["tasks"][key]["fixRounds"] = old.get("fixRounds", 0)
+            self.data["tasks"][key]["previousReview"] = old["id"]
+            self.save()
+            return key
+
+    def reveal(self, key=None):
+        """Show a project folder or a task's working copy in Finder."""
+        with self.lock:
+            if key:
+                if key not in self.data["tasks"]:
+                    raise StudioError("missing")
+                path = Path(self.data["tasks"][key].get("folder") or self.home / "tasks" / key)
+            else:
+                path = Path(self.data["project"] or "")
+        if not path.exists():
+            raise StudioError("missing")
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        elif os.name == "nt":
+            os.startfile(str(path))
+        else:
+            raise StudioError("unsupported")
+        return str(path)
 
     # chief chat
     def chiefId(self):
@@ -591,7 +661,7 @@ def project_list(studio):
         if not p or p in seen:
             continue
         seen.add(p)
-        tasks = [t for t in studio.data["tasks"].values() if t["project"] == p and not t.get("chat")]
+        tasks = [t for t in studio.data["tasks"].values() if t["project"] == p and not t.get("chat") and not t.get("superseded")]
         out.append(dict(path=p, name=Path(p).name, exists=Path(p).is_dir(),
                         working=sum(1 for t in tasks if t["status"] in BUSY + ("queued",)),
                         waiting=sum(1 for t in tasks if t["status"] in ("waiting", "rejected", "failed", "interrupted")),

@@ -232,6 +232,7 @@ class OverviewTest(unittest.TestCase):
     def test_rejected_review_becomes_a_decision(self):
         self.studio.importTeam()
         (self.tmp / "fail").write_text("x")
+        self.studio.FIX_ROUNDS = 0  # no automatic fix rounds: the failure goes straight to the owner
         flow = self.studio.plan("Red", [dict(title="Yaz", agent="team-marketing"),
                                         dict(title="Kontrol", agent="team-kontrolcu", deps=[0]),
                                         dict(title="Son", agent="team-marketing", deps=[1])])
@@ -244,6 +245,50 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(st[2]["state"], "blocked")
         d = [x for x in self.studio.decisions({flow: st}) if x["kind"] == "rejected"][0]
         self.assertEqual(d["sources"], [st[0]["task"]])
+
+    def _until(self, fn, timeout=30):
+        end = time.time() + timeout
+        while time.time() < end:
+            if fn():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_auto_fix_round_then_pass(self):
+        self.studio.importTeam()
+        (self.tmp / "fail").write_text("x")
+        flow = self.studio.plan("Fix", [dict(title="Yaz", agent="team-marketing"),
+                                        dict(title="Kontrol", agent="team-kontrolcu", deps=[0]),
+                                        dict(title="Onayla", agent="team-marketing", deps=[1], kind="approval")])
+        self.studio.flowAuto(flow, True)
+        review = lambda: self.studio.data["tasks"].get(self.studio.flowStatus(flow)[1]["task"] or "", {})
+        self.assertTrue(self._until(lambda: review().get("fixRounds") == 1))
+        (self.tmp / "fail").unlink()
+        self.assertTrue(self._until(lambda: self.studio.flowStatus(flow)[2]["state"] == "approve"), self.studio.flowStatus(flow))
+        notes = [p["prompt"] for p in self.prompts() if "Kontrolcünün notları" in p["prompt"]]
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(review()["verdict"], "pass")
+        # the recheck ran on a fresh copy that holds the producer's fixed file (two runs = two lines)
+        fixed = (Path(review()["folder"]) / "codex-output.md").read_text().splitlines()
+        self.assertEqual(fixed, ["taslak", "taslak"])
+        self.assertTrue(review().get("previousReview"))
+        self.assertEqual([d for d in self.studio.decisions({flow: self.studio.flowStatus(flow)}) if d["kind"] == "rejected"], [])
+
+    def test_auto_fix_stops_after_two_rounds(self):
+        self.studio.importTeam()
+        (self.tmp / "fail").write_text("x")
+        flow = self.studio.plan("Fix2", [dict(title="Yaz", agent="team-marketing"),
+                                         dict(title="Kontrol", agent="team-kontrolcu", deps=[0])])
+        self.studio.flowAuto(flow, True)
+        def settled():
+            st = self.studio.flowStatus(flow)
+            t = self.studio.data["tasks"].get(st[1]["task"] or "", {})
+            return t.get("fixRounds") == 2 and st[1]["state"] == "rejected"
+        self.assertTrue(self._until(settled, 45))
+        time.sleep(1.5)
+        kinds = [d["kind"] for d in self.studio.decisions({flow: self.studio.flowStatus(flow)})]
+        self.assertIn("rejected", kinds)
+        self.assertEqual(self.studio.data["tasks"][self.studio.flowStatus(flow)[1]["task"]]["fixRounds"], 2)
 
     def test_chief_chat_gets_team_and_flow_help(self):
         self.studio.addCompany()
