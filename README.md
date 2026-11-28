@@ -34,7 +34,7 @@ Yapay zekâ ajanlarından oluşan bir ekibi Mac'inden yönetmek için masaüstü
 * Claude Code'u kendi Claude hesabınla, değiştirilmemiş haliyle kullanır. Agora senin adına Claude kullanımı satmaz ya da aracılık etmez
 
 ## Durum
-Erken sürüm (0.6). Codex ile gerçek görevler denendi. Claude Code yolu test araçlarıyla denendi. Testler: `python3 -m unittest discover -s tests`
+Erken sürüm (0.7). Codex ile gerçek görevler denendi. Claude Code yolu test araçlarıyla denendi. Testler: `python3 -m unittest discover -s tests`
 
 ---
 

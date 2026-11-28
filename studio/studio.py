@@ -85,7 +85,7 @@ class Studio(Team, Publishing, Operations, Overview):
             chats = self.data.get("chiefChats", {})
             return dict(result, account=self.account, claude=self.claude_account, ops=self.opsState(),
                         flowStatus=statuses, decisions=self.decisions(statuses), chief=self.chiefId(),
-                        chiefTask=chats.get(result["project"]))
+                        chiefTask=chats.get(result["project"]), projects=self.projectList())
 
     def select(self, path):
         if not path:

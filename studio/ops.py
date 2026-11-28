@@ -445,17 +445,17 @@ class Overview:
         out = []
         for t in tasks:
             if t["status"] == "waiting" and t.get("requests"):
-                out.append(dict(kind="permission", task=t["id"], agent=t.get("agent"), title=t["title"]))
+                out.append(dict(kind="permission", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow")))
             elif t["status"] == "rejected":
                 out.append(dict(kind="rejected", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow"),
                                 sources=[k for k, _ in t.get("sources") or []]))
-            elif t["status"] in ("failed", "interrupted"):
-                out.append(dict(kind="problem", task=t["id"], agent=t.get("agent"), title=t["title"]))
+            elif t["status"] in ("failed", "interrupted") or (t["status"] == "stopped" and t.get("flow")):
+                out.append(dict(kind="problem", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow")))
             elif t["status"] == "ready" and not t.get("flow"):
                 out.append(dict(kind="review", task=t["id"], agent=t.get("agent"), title=t["title"]))
             q = (t.get("handover") or {}).get("questions", "").strip()
             if t["status"] == "ready" and q and q.lower().strip(". ") not in ("yok", "-", "—", "none", "boş") and not t.get("answered"):
-                out.append(dict(kind="question", task=t["id"], agent=t.get("agent"), title=t["title"], detail=q))
+                out.append(dict(kind="question", task=t["id"], agent=t.get("agent"), title=t["title"], detail=q, flow=t.get("flow")))
         for key, items in statuses.items():
             plan = self.data["flows"][key]
             for i, item in enumerate(items):
@@ -579,3 +579,24 @@ class Overview:
         with self.lock:
             self.data.setdefault("chiefChats", {}).pop(self.data["project"], None)
             self.save()
+
+
+def project_list(studio):
+    seen, out = set(), []
+    paths = list(studio.data.get("recent", []))
+    if studio.data.get("marketingProject"):
+        paths.append(studio.data["marketingProject"])
+    paths += [f["project"] for f in studio.data["flows"].values()] + [t["project"] for t in studio.data["tasks"].values()]
+    for p in paths:
+        if not p or p in seen:
+            continue
+        seen.add(p)
+        tasks = [t for t in studio.data["tasks"].values() if t["project"] == p and not t.get("chat")]
+        out.append(dict(path=p, name=Path(p).name, exists=Path(p).is_dir(),
+                        working=sum(1 for t in tasks if t["status"] in BUSY + ("queued",)),
+                        waiting=sum(1 for t in tasks if t["status"] in ("waiting", "rejected", "failed", "interrupted")),
+                        flows=sum(1 for f in studio.data["flows"].values() if f["project"] == p)))
+    return out
+
+
+Overview.projectList = lambda self: project_list(self)

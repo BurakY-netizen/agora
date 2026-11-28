@@ -1,5 +1,5 @@
 "use strict";
-/* Agora 0.6 arayüzü: Bugün (yönetici + kararlar), Süreçler (aşamalar, çizgisiz), Ekip, Ayarlar. */
+/* Agora 0.7: Projeler solda. Her projede Pano (ne istiyorsun, senden bekleyenler, süreçlerin durumu), Süreçler (aşama aşama), Ekip, Çıktılar. */
 const $=id=>document.getElementById(id);
 Object.assign(words,{
  queued:["Sırada","Queued"],rejected:["Kontrolden geçmedi","Failed review"],
@@ -17,7 +17,7 @@ const store={get:k=>{try{return sessionStorage.getItem(k)}catch{return null}},se
 const onPhone=location.hostname!=="127.0.0.1";
 let key=onPhone?store.get("agoraPhone"):location.hash.slice(1)||store.get("imeceKey");
 if(key&&!onPhone)store.set("imeceKey",key);
-let page=store.get("agoraPage")||"today",flowOpen=store.get("agoraFlow")||null,drawer=null,drawerTab="result",sig="",polling=false;
+let page=store.get("agoraPage")||"board",flowOpen=store.get("agoraFlow")||null,drawer=null,drawerTab="result",sig="",polling=false;
 const t=k=>(words[k]||[k,k])[state.lang==="en"?1:0];
 const T=(tr,en)=>state.lang==="en"?en:tr;
 const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined&&txt!==null)n.textContent=txt;return n};
@@ -71,221 +71,299 @@ const LABEL={running:["Çalışıyor","Working"],starting:["Başlıyor","Startin
   approve:["Onayını bekliyor","Awaiting approval"],approved:["Onaylandı","Approved"],delivered:["Buffer'da taslak","Buffer draft"]};
 const lab=s=>(LABEL[s]||[s,s])[state.lang==="en"?1:0];
 function taskState(x){if(!x)return "waiting";if(x.status==="waiting")return "needsYou";if(["starting","running","applying"].includes(x.status))return "running";if(x.status==="ready")return "done";if(["failed","interrupted"].includes(x.status))return "problem";return x.status}
-function st(s,text){const n=el("span","st "+s);n.append(el("i"),document.createTextNode(text||lab(s)));return n}
+function st(s,text){const n=el("span","st "+s);n.append(el("i"));if(text!=="")n.append(document.createTextNode(text===undefined?lab(s):text));return n}
 const workTasks=()=>state.tasks.filter(x=>!x.chat);
+
+/* ---------- words for people ---------- */
+const NEEDS_LABEL={waiting:["Bekliyor","Waiting"],ready:["Başlamaya hazır","Ready to start"],running:["Çalışıyor","Working"],queued:["Sırada","Queued"],needsYou:["Senden izin bekliyor","Needs your OK"],
+  done:["Bitti","Done"],approved:["Onaylandı","Approved"],delivered:["Buffer'a eklendi","Added to Buffer"],approve:["Onayını bekliyor","Needs your approval"],rejected:["Kontrolden geçmedi","Failed review"],
+  blocked:["Kontrol bekliyor","Waiting on review"],stale:["Yeniden kontrol edilecek","Will be rechecked"],problem:["Durdu","Stopped"]};
+const say=s=>(NEEDS_LABEL[s]||LABEL[s]||[s,s])[state.lang==="en"?1:0];
+const who=id=>agent(id)?.name||T("Biri","Someone");
+function stepWho(f,j){const s=f.stages[j];return s.kind==="approval"?T("senin onayın","your approval"):who(s.agent)}
+/* one plain sentence explaining why a step is in its state */
+function stepReason(f,i,info){
+  const step=f.stages[i],x=info.task&&state.tasks.find(t=>t.id===info.task),st=state.flowStatus?.[f.id]||[];
+  const open=step.deps.filter(j=>!["done","approved","delivered"].includes(st[j]?.state));
+  switch(info.state){
+    case "waiting":return open.length?T("Önce bitmesi gereken: ","First needs: ")+[...new Set(open.map(j=>stepWho(f,j)))].join(", "):T("Önceki adımları bekliyor.","Waiting for earlier steps.");
+    case "ready":return f.auto?T("Birazdan kendiliğinden başlar.","Starts by itself shortly."):T("Önceki adımlar bitti, başlatabilirsin.","Earlier steps are done. You can start it.");
+    case "queued":return T("Sırada. Aynı anda en fazla ","Queued. At most ")+(state.ops?.maxParallel||2)+T(" iş çalışıyor."," tasks run at once.");
+    case "running":return x?.activity?T("Çalışıyor: ","Working: ")+x.activity:T("Çalışıyor.","Working.");
+    case "needsYou":return T("Devam etmek için senden izin istiyor.","Needs your OK to continue.");
+    case "done":return x?.handover?.status==="partial"?T("Bitti, ama kısmen tamamladığını söylüyor.","Done, but says it is partial."):x?.handover?.status==="blocked"?T("Bitti, ama takıldığını söylüyor.","Done, but says it got stuck."):T("Bitti. Çıktısı hazır.","Done. Output is ready.");
+    case "approve":return T("Önceki adımlar bitti. Devam etmesi için onayın gerekiyor.","Earlier steps are done. Needs your approval.");
+    case "approved":return T("Onayladın.","You approved it.");
+    case "delivered":return T("Buffer'a taslak olarak eklendi.","Added to Buffer as a draft.");
+    case "rejected":return T("Kontrolcü bu işi geçirmedi.","The reviewer did not pass this.");
+    case "blocked":return T("Önceki iş kontrolden geçmedi. Düzeltilince devam eder.","An earlier step failed review. Continues after the fix.");
+    case "stale":return T("Kontrol ettiği iş değişti, yeniden kontrol edecek.","The work changed. It will check again.");
+    case "problem":return x?.status==="stopped"?T("Durduruldu. Yeniden başlatabilirsin.","Stopped. You can restart it."):x?.status==="interrupted"?T("Agora kapanınca yarıda kaldı. Yeniden başlatabilirsin.","Interrupted when Agora closed. Restart it."):T("Bir hata oldu. Yeniden başlatabilirsin.","Something went wrong. Restart it.");
+  }
+  return "";
+}
+function permissionText(x,r){
+  const p=r?.params||{},tool=p.tool||"",cmd=p.input?.command||p.command||"";
+  if(r?.kind?.includes("UserInput"))return [T("sana bir soru soruyor","has a question for you"),p.questions?.[0]?.question||""];
+  if(/WebFetch|WebSearch/.test(tool))return [T("bir web sayfasına bakmak istiyor","wants to open a web page"),p.input?.url||p.input?.query||""];
+  if(/Write|Edit/.test(tool)||r?.kind?.includes("fileChange"))return [T("bir dosyayı değiştirmek istiyor","wants to change a file"),p.input?.file_path||p.reason||""];
+  if(cmd||/Bash/.test(tool)||r?.kind?.includes("command"))return [T("bilgisayarda bir komut çalıştırmak istiyor","wants to run a command"),cmd||p.reason||""];
+  return [T("bir şey yapmak için izin istiyor","asks permission"),p.reason||tool];
+}
 
 /* ---------- shell ---------- */
 function shell(){
-  const nav=$("nav");const dec=(state.decisions||[]).length;
-  const items=[["today",T("Bugün","Today"),dec],["flows",T("Süreçler","Workflows")],["team",T("Ekip","Team")],["settings",T("Ayarlar","Settings")]];
-  nav.replaceChildren(...items.map(([id,label,n])=>{const b=el("button",page===id?"on":"");b.type="button";b.append(el("span","",label));if(n)b.append(el("span","count",String(n)));b.onclick=()=>go(id);return b}));
-  $("projectName").textContent=state.project?state.project.split(/[\\/]/).pop():T("Proje seç","Choose project");
-  $("projectLabel").textContent=T("Proje","Project");
-  $("newTaskBtn").textContent=T("+ Görev ver","+ New task");$("newTaskBtn").hidden=!state.project;
-  $("workHead").textContent=T("İşler","Work");
-  const list=workTasks().slice(0,40).map(x=>{const b=el("button","workItem"+(drawer===x.id?" on":""));b.type="button";const s=el("span");s.append(el("strong","",x.title),st(taskState(x)));b.append(av(agent(x.agent),"s"),s);b.onclick=()=>openDrawer(x.id);return b});
-  $("work").replaceChildren(...(list.length?list:[el("p","faint",T("Henüz iş yok.","No work yet."))]));
-  const acc=(name,s)=>{const ok=s==="connected"||s==="claude_connected";const r=el("div","row");r.append(st(ok?"done":"problem",name+" · "+(ok?T("bağlı","connected"):T("bağlı değil","not connected"))));return r};
+  const pl=$("projects"),cur=state.project;
+  const items=(state.projects||[]).filter(p=>p.exists).map(p=>{
+    const b=el("button","proj"+(p.path===cur?" on":""));b.type="button";b.title=p.path;
+    b.append(el("span","pname",p.name));const meta=el("span","pmeta");const w=p.path===cur?(state.decisions||[]).length:p.waiting;if(w)meta.append(el("span","count",String(w)));else if(p.working)meta.append(st("running",""));b.append(meta);
+    b.onclick=async()=>{if(p.path===cur)return;try{await api("reopen",{path:p.path});page="board";store.set("agoraPage","board");drawer=null;await sync(true)}catch(e){report(e)}};
+    const wrap=el("div","projWrap");wrap.append(b);
+    if(p.path===cur){const nav=el("nav","sub");const dec=(state.decisions||[]).length;
+      for(const [id,label,n] of [["board",T("Pano","Board"),dec],["flows",T("Süreçler","Workflows")],["team",T("Ekip","Team")],["outputs",T("Çıktılar","Outputs")]]){const n2=el("button",(page===id||(id==="flows"&&page==="flow"))?"on":"");n2.type="button";n2.append(el("span","",label));if(n)n2.append(el("span","count",String(n)));n2.onclick=()=>go(id);nav.append(n2)}
+      wrap.append(nav)}
+    return wrap;
+  });
+  pl.replaceChildren(...items,button(T("+ Yeni proje","+ New project"),projectMenu,"ghost newProj"));
+  $("projHead").textContent=T("Projeler","Projects");
+  const set=$("settingsBtn");set.textContent=T("Ayarlar","Settings");set.classList.toggle("on",page==="settings");set.onclick=()=>go("settings");
+  const acc=(name,s)=>st(s==="connected"?"done":"problem",name+" "+(s==="connected"?T("bağlı","connected"):T("bağlı değil","not connected")));
   $("foot").replaceChildren(acc("ChatGPT",state.account),acc("Claude",state.claude));
 }
-function go(p){page=p;store.set("agoraPage",p);if(p!=="flow")flowOpen=null;sig="";render();window.scrollTo(0,0)}
+function go(p){page=p;store.set("agoraPage",p);sig="";render();window.scrollTo(0,0)}
 
 async function sync(force=false){
   const next=await api("state");state=next;
-  if(drawer&&!state.tasks.some(x=>x.id===drawer)&&!String(drawer).startsWith("agent:"))drawer=null;
+  if(drawer&&!String(drawer).includes(":")&&!state.tasks.some(x=>x.id===drawer))drawer=null;
+  if(!["board","flows","flow","team","outputs","settings"].includes(page))page="board";
   const s=JSON.stringify([state,page,flowOpen,drawer,drawerTab]);
   if(force||s!==sig){sig=s;render()}
 }
 function render(){
   document.documentElement.lang=state.lang;document.body.classList.toggle("reduce",!!state.reduce);
   shell();
-  const keep=document.activeElement&&document.activeElement.id?{id:document.activeElement.id,v:document.activeElement.value,s:document.activeElement.selectionStart}:null;
+  const a=document.activeElement,keep=a&&a.id?{id:a.id,v:a.value,s:a.selectionStart}:null;
   const m=$("main");
   if(!state.project&&page!=="settings")m.replaceChildren(...welcome());
   else if(page==="flows")m.replaceChildren(...flowsPage());
-  else if(page==="flow"&&flowOpen&&state.flows.some(f=>f.id===flowOpen))m.replaceChildren(...flowPage(state.flows.find(f=>f.id===flowOpen)));
+  else if(page==="flow"&&state.flows.some(f=>f.id===flowOpen))m.replaceChildren(...flowPage(state.flows.find(f=>f.id===flowOpen)));
   else if(page==="team")m.replaceChildren(...teamPage());
+  else if(page==="outputs")m.replaceChildren(...outputsPage());
   else if(page==="settings")m.replaceChildren(...settingsPage());
-  else m.replaceChildren(...todayPage());
+  else m.replaceChildren(...boardPage());
   if(keep){const n=$(keep.id);if(n&&n!==document.activeElement){if(typeof keep.v==="string")n.value=keep.v;n.focus();try{n.setSelectionRange(keep.s,keep.s)}catch{}}}
   renderDrawer();
 }
 function head(title,sub,...actions){const h=el("div","head"),l=el("div");l.append(el("h1","",title));if(sub)l.append(el("p","sub",sub));const r=el("div","row");r.append(...actions);h.append(l,r);return h}
+function sec(title,hint){const s=el("section"),h=el("div","sectionHead");h.append(el("h2","",title));if(hint)h.append(el("span","faint",hint));s.append(h);return s}
+const projectName=()=>(state.project||"").split(/[\\/]/).pop();
 
 /* ---------- welcome ---------- */
 function welcome(){
   const c=el("div","card stack");
-  c.append(el("h2","",T("Mini şirketine hoş geldin","Welcome to your mini company")),el("p","muted",T("Agora, yapay zekâ ajanlarından bir ekip kurup işleri onlara verdiğin yer. Başlamak için bir proje aç. Proje, ekibin çalışacağı klasördür.","Agora is where you build a team of AI agents and hand them work. Open a project to start. A project is the folder your team works in.")));
-  const r=el("div","row");r.append(button(T("Proje aç veya oluştur","Open or create a project"),projectMenu,"primary"),button(T("Örnek pazarlama ofisini gez","Explore the sample marketing studio"),async()=>{await api("marketing");go("today")}));
-  c.append(r);return [head(T("Agora","Agora")),c];
+  c.append(el("h2","",T("Mini şirketine hoş geldin","Welcome to your mini company")),el("p","muted",T("Agora'da yapay zekâ ajanlarından bir ekip kurar, işleri onlara verirsin. Her proje ayrı bir iştir ve kendi klasöründe çalışır.","Build a team of AI agents and hand them work. Each project is separate and has its own folder.")));
+  const r=el("div","row");r.append(button(T("Proje oluştur","Create a project"),projectMenu,"primary"));c.append(r);return [head("Agora"),c];
 }
 
-/* ---------- today ---------- */
-function todayPage(){
-  const decs=state.decisions||[];const running=workTasks().filter(x=>busy(x.status)||x.status==="queued");
-  const sub=[decs.length?decs.length+" "+T("karar bekliyor","decisions waiting"):T("Senden bekleyen karar yok","Nothing needs you"),running.length?running.length+" "+T("iş çalışıyor","running"):null].filter(Boolean).join(" · ");
-  const out=[head(T("Bugün","Today"),sub)];
-  out.push(chiefCard());
-  const s1=el("section");const h1=el("div","sectionHead");h1.append(el("h2","",T("Kararın gereken işler","Needs your decision")));s1.append(h1);
-  const list=el("div","stack");list.append(...(decs.length?groupDecisions(decs):[el("p","empty",T("Şu an senden bir karar beklenmiyor. Yöneticine yeni bir iş anlatabilirsin.","Nothing needs you right now. Tell your lead what to do next."))]));s1.append(list);out.push(s1);
-  if(running.length){const s2=sec(T("Şu an çalışanlar","Working now"));const l=el("div","list");l.append(...running.map(taskLine));s2.append(l);out.push(s2)}
-  const done=workTasks().filter(x=>["ready","applied"].includes(x.status)).slice(0,6);
-  if(done.length){const s3=sec(T("Son bitenler","Recently finished"));const l=el("div","list");l.append(...done.map(taskLine));s3.append(l);out.push(s3)}
+/* ---------- board ---------- */
+function flowNow(f){
+  const st=state.flowStatus?.[f.id]||[];const done=st.filter(x=>["done","approved","delivered"].includes(x.state)).length;
+  const order=["needsYou","approve","rejected","problem","running","queued","stale","ready","blocked"];
+  let now=null;for(const k of order){const i=st.findIndex(x=>x.state===k);if(i>=0){now=[i,k];break}}
+  const next=st.findIndex(x=>x.state==="waiting");
+  return {done,total:f.stages.length,now,next,finished:done===f.stages.length};
+}
+function boardPage(){
+  const decs=state.decisions||[],flows=[...state.flows].reverse();
+  const working=state.tasks.filter(x=>!x.chat&&(busy(x.status)||x.status==="queued")).length;
+  const parts=[decs.length?decs.length+T(" iş senden karar bekliyor"," things need you"):T("Senden bekleyen bir şey yok","Nothing needs you"),working?working+T(" iş çalışıyor"," working"):T("şu an çalışan iş yok","nothing running")];
+  const out=[head(projectName(),parts.join(" · "),button(T("Tek görev ver","Single task"),()=>newTask(),"ghost"))];
+  out.push(askBar());
+  const s1=sec(T("Senden bekleyenler","Waiting for you"));const list=el("div","stack");
+  list.append(...(decs.length?groupedDecisions(decs):[el("p","calm",T("Şu an senin yapman gereken bir şey yok.","There is nothing you need to do right now."))]));s1.append(list);out.push(s1);
+  const s2=sec(T("Süreçler","Workflows"),flows.length?"":T("henüz yok","none yet"));
+  if(flows.length){const l=el("div","list");for(const f of flows)l.append(flowRow(f));s2.append(l)}
+  else s2.append(el("p","calm",T("Yukarıya ne yaptırmak istediğini yaz, yönetici bir süreç önersin. Ya da Süreçler sayfasından hazır şablon kur.","Write what you want above and the lead proposes a workflow, or use a template on the Workflows page.")));
+  out.push(s2);
+  const singles=state.tasks.filter(x=>!x.chat&&!x.flow).slice(0,5);
+  if(singles.length){const s3=sec(T("Tek görevler","Single tasks"));const l=el("div","list");singles.forEach(x=>l.append(taskRow(x)));s3.append(l);out.push(s3)}
   return out;
 }
-function sec(title){const s=el("section"),h=el("div","sectionHead");h.append(el("h2","",title));s.append(h);return s}
-function taskLine(x){const b=el("button","line");b.type="button";const mid=el("span");mid.append(el("strong","",x.title),el("small","faint",(agent(x.agent)?.name||engineName(x.engine))+(x.flow?" · "+(state.flows.find(f=>f.id===x.flow)?.title||""):"")));b.append(av(agent(x.agent),"s"),mid,st(taskState(x)));b.onclick=()=>openDrawer(x.id);return b}
+function flowRow(f){
+  const n=flowNow(f),b=el("button","frow");b.type="button";
+  const left=el("div");const t=el("div","ftitle");t.append(el("strong","",f.title),el("span","faint",n.done+"/"+n.total+T(" adım"," steps")));left.append(t);
+  const lines=el("div","fnow");
+  if(n.finished)lines.append(el("span","",T("Tamamlandı.","Finished.")));
+  else if(n.now){const [i,k]=n.now,s=f.stages[i];const line=el("span");line.append(st(k,""),document.createTextNode((s.kind==="approval"?T("Senin onayın","Your approval"):who(s.agent))+": "+s.title+" · "+say(k)));lines.append(line)}
+  else lines.append(el("span","faint",T("Henüz başlamadı.","Not started yet.")));
+  if(!n.finished&&n.next>=0){const s=f.stages[n.next];lines.append(el("span","faint",T("Sırada: ","Next: ")+(s.kind==="approval"?T("senin onayın","your approval"):who(s.agent))+" · "+s.title))}
+  left.append(lines);const bar=el("div","bar"),fill=el("b");fill.style.width=(n.total?n.done/n.total*100:0)+"%";bar.append(fill);
+  b.append(left,bar);b.onclick=()=>{flowOpen=f.id;store.set("agoraFlow",f.id);go("flow")};return b;
+}
+function taskRow(x){
+  const b=el("button","trow");b.type="button";const mid=el("span");mid.append(el("strong","",x.title),el("small","faint",who(x.agent)+" · "+say(taskState(x))));
+  b.append(av(agent(x.agent),"s"),mid,st(taskState(x),""));b.onclick=()=>openDrawer(x.id);return b;
+}
 
-/* chief chat */
+/* ask bar + chief drawer */
 const FLOW_RE=/```agora-flow\s*([\s\S]*?)```/;
-function chiefCard(){
-  const c=el("section","card chief"),boss=agent(state.chief),x=state.tasks.find(t=>t.id===state.chiefTask);
-  const top=el("div","chiefTop"),info=el("div");info.append(el("h2","",T("Yöneticine yaz","Talk to your lead")),el("p","muted",boss?boss.name+" · "+T("ne yapmak istediğini anlat, ekibi ve süreci o kursun.","describe what you want, it sets up the team and workflow."):T("Ekipte yönetici yok.","No lead in the team.")));
-  top.append(av(boss,"l"),info);if(x)top.append(button(T("Yeni konuşma","New chat"),async()=>{await api("newChiefChat");await sync(true)},"ghost"));c.append(top);
-  if(x){
-    const chat=el("div","chat");let proposal=null;
-    for(const m of x.messages.slice(-10)){
-      if(m.role==="agent"){
-        const match=m.text.match(FLOW_RE);const text=readable(stripInsight(m.text.replace(FLOW_RE,"")));
-        if(text)chat.append(el("div","msg agent",text));
-        if(match){try{proposal=proposalCard(JSON.parse(match[1]))}catch{proposal=el("div","msg error",T("Önerilen süreç okunamadı.","Could not read the proposed workflow."))}}else proposal=null;
-      }else chat.append(el("div","msg "+(m.role==="user"?"user":"error"),m.role==="error"?(words[m.text]?t(m.text):m.text):m.text));
-    }
-    if(busy(x.status)||x.status==="queued")chat.append(el("p","typing",T("Yazıyor…","Writing…")));
-    c.append(chat);if(proposal)c.append(proposal);requestAnimationFrame(()=>chat.scrollTop=chat.scrollHeight);
+const dismissed=()=>{try{return JSON.parse(store.get("agoraDismissed")||"[]")}catch{return []}};
+function lastProposal(){
+  const x=state.tasks.find(t=>t.id===state.chiefTask);if(!x)return null;
+  const m=[...x.messages].reverse().find(m=>m.role==="agent");const match=m?.text.match(FLOW_RE);if(!match)return null;
+  try{const p=JSON.parse(match[1]);if(state.flows.some(f=>f.title===p.title)||dismissed().includes(p.title))return null;return p}catch{return null}
+}
+function askBar(){
+  const c=el("div","ask"),boss=agent(state.chief),x=state.tasks.find(t=>t.id===state.chiefTask);
+  const ta=el("input");ta.id="askInput";ta.placeholder=T("Ekibine ne yaptırmak istiyorsun? Örn. bu hafta 2 Reels hazırlansın","What should your team do? E.g. prepare 2 Reels this week");
+  const send=button(T("Yöneticiye anlat","Tell the lead"),async()=>{if(!ta.value.trim())throw {code:"empty"};await api("askChief",{text:ta.value});ta.value="";drawer="chief:";await sync(true)},"primary");
+  ta.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();send.click()}};
+  const row=el("div","askRow");row.append(av(boss,"s"),ta,send);c.append(row);
+  const p=lastProposal();
+  if(p){const n=el("div","askNote");n.append(el("span","",(boss?.name||T("Yönetici","The lead"))+T(" bir süreç önerdi: "," proposed a workflow: ")),el("strong","",(p.title||"")+" ("+(p.steps||[]).length+T(" adım)"," steps)")),button(T("İncele","Review"),()=>{drawer="chief:";sig="";render()},"link"));c.append(n)}
+  else if(x&&(busy(x.status)||x.status==="queued")){const n=el("div","askNote");n.append(el("span","",(boss?.name||"")+T(" düşünüyor…"," is thinking…")),button(T("Aç","Open"),()=>{drawer="chief:";sig="";render()},"link"));c.append(n)}
+  else if(x){const n=el("div","askNote faint");n.append(button(T("Yöneticiyle konuşmayı aç","Open the chat with the lead"),()=>{drawer="chief:";sig="";render()},"link"));c.append(n)}
+  return c;
+}
+function chiefDrawer(){
+  const d=$("drawer"),boss=agent(state.chief),x=state.tasks.find(t=>t.id===state.chiefTask);
+  const hd=el("div","drawerHead"),info=el("div");info.append(el("h2","",boss?.name||T("Yönetici","Lead")),el("small","muted",T("Ne istediğini anlat, ekipten kişileri seçip süreci kursun.","Describe the goal. It picks people and sets up the workflow.")));
+  hd.append(av(boss),info,button("×",closeDrawer,"ghost"));
+  const body=el("div","drawerBody"),chat=el("div","chat");chat.style.maxHeight="none";let proposal=null;
+  for(const m of x?.messages||[]){
+    if(m.role==="agent"){const match=m.text.match(FLOW_RE);const text=readable(stripInsight(m.text.replace(FLOW_RE,"")));if(text)chat.append(el("div","msg agent",text));
+      if(match){try{proposal=JSON.parse(match[1])}catch{proposal=null}}else proposal=null}
+    else chat.append(el("div","msg "+(m.role==="user"?"user":"error"),m.role==="error"?(words[m.text]?t(m.text):m.text):m.text));
   }
-  const comp=el("div","composer"),ta=el("textarea");ta.id="chiefInput";ta.rows=2;ta.placeholder=T("Örn. Bu hafta kampany için 3 Reels hazırlat, dil kontrolünden geçsin, onaylayınca Buffer'a eklensin.","E.g. Make 3 Reels this week, check the language, add to Buffer after I approve.");
+  if(x&&(busy(x.status)||x.status==="queued"))chat.append(el("p","typing",T("Yazıyor…","Writing…")));
+  if(!x)chat.append(el("p","faint",T("Henüz konuşma yok. Aşağıya yaz.","No messages yet. Write below.")));
+  body.append(chat);if(proposal)body.append(proposalCard(proposal));
+  const foot=el("div","drawerFoot composer"),ta=el("textarea");ta.id="chiefInput";ta.rows=2;ta.placeholder=T("Yaz…","Write…");
   const send=button(T("Gönder","Send"),async()=>{if(!ta.value.trim())throw {code:"empty"};await api("askChief",{text:ta.value});ta.value="";await sync(true)},"primary");
   ta.onkeydown=e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();send.click()}};
-  comp.append(ta,send);if(boss)c.append(comp);return c;
+  foot.append(button(T("Yeni konuşma","New chat"),async()=>{await api("newChiefChat");await sync(true)},"ghost"),ta,send);
+  d.replaceChildren(hd,body,foot);requestAnimationFrame(()=>body.scrollTop=body.scrollHeight);
 }
 function proposalToStages(p){
-  const team=roster().map(a=>a.id);const gate=state.chief||team[0];
-  const steps=(p.steps||[]).map((s,i)=>{const kind=s.kind==="buffer"?"approval":s.kind==="approval"?"approval":"agent";
+  const team=roster().map(a=>a.id),gate=state.chief||team[0];
+  const steps=(p.steps||[]).map((s,i)=>{const kind=s.kind==="buffer"||s.kind==="approval"?"approval":"agent";
     return {title:String(s.title||"").trim(),agent:kind==="agent"?s.agent:gate,deps:(s.after||[]).filter(j=>Number.isInteger(j)&&j>=0&&j<i),kind,action:s.kind==="buffer"?"buffer":""}});
-  const bad=steps.filter(s=>s.kind==="agent"&&!team.includes(s.agent));
-  return {steps,bad};
+  return {steps,bad:steps.filter(s=>s.kind==="agent"&&!team.includes(s.agent))};
 }
 function proposalCard(p){
-  const c=el("div","proposal");const {steps,bad}=proposalToStages(p);
+  const c=el("div","proposal"),{steps,bad}=proposalToStages(p);
   c.append(el("strong","",T("Önerilen süreç: ","Proposed workflow: ")+(p.title||"")));if(p.brief)c.append(el("p","muted",p.brief));
-  const ol=el("ol");steps.forEach(s=>ol.append(el("li","",(s.kind==="approval"?(s.action?T("Buffer'a taslak · ","Buffer draft · "):T("Senin onayın · ","Your approval · ")):(agent(s.agent)?.name||s.agent)+" · ")+s.title)));c.append(ol);
-  if(bad.length)c.append(el("p","err",T("Ekipte olmayan kişiler var: ","Unknown people: ")+bad.map(s=>s.agent).join(", ")));
-  const r=el("div","row");const made=state.flows.find(f=>f.title===(p.title||""));
-  if(made){r.append(el("span","chip accent",T("Kuruldu","Created")),button(T("Süreci aç","Open workflow"),()=>{flowOpen=made.id;store.set("agoraFlow",made.id);go("flow")},"ghost"));c.append(r);return c}
-  r.append(button(T("Kur ve başlat","Create and start"),async()=>{if(bad.length)throw {code:"invalidPlan"};const id=await api("plan",{title:p.title||T("Yeni süreç","New workflow"),stages:steps,brief:p.brief||"",chief:state.chief});await api("flowAuto",{flow:id,on:true});flowOpen=id;store.set("agoraFlow",id);go("flow");notice(T("Süreç kuruldu ve başladı.","Workflow created and started."))},"primary"),
-    button(T("Düzenleyerek kur","Edit first"),()=>builder({title:p.title,brief:p.brief,stages:steps})));
+  const ol=el("ol");steps.forEach(s=>ol.append(el("li","",(s.kind==="approval"?(s.action?T("Sen onaylarsın, Buffer'a taslak eklenir","You approve, then a Buffer draft"):T("Sen onaylarsın","You approve")):who(s.agent)+": "+s.title))));c.append(ol);
+  if(bad.length)c.append(el("p","err",T("Ekipte olmayan kişi var: ","Not in the team: ")+bad.map(s=>s.agent).join(", ")));
+  const made=state.flows.find(f=>f.title===(p.title||""));const r=el("div","row");
+  if(made){r.append(el("span","chip accent",T("Kuruldu","Created")),button(T("Süreci aç","Open"),()=>{flowOpen=made.id;store.set("agoraFlow",made.id);drawer=null;go("flow")},"link"))}
+  else r.append(button(T("Kur ve başlat","Create and start"),async()=>{if(bad.length)throw {code:"invalidPlan"};const id=await api("plan",{title:p.title||T("Yeni süreç","New workflow"),stages:steps,brief:p.brief||"",chief:state.chief});await api("flowAuto",{flow:id,on:true});flowOpen=id;store.set("agoraFlow",id);drawer=null;go("flow");notice(T("Süreç kuruldu ve başladı.","Workflow created and started."))},"primary"),
+    button(T("Düzenleyerek kur","Edit first"),()=>builder({title:p.title,brief:p.brief,stages:steps})),
+    button(T("Gerek yok","Dismiss"),()=>{store.set("agoraDismissed",JSON.stringify([...dismissed(),p.title]));sig="";render()},"ghost"));
   c.append(r);return c;
 }
 
-/* decisions */
-function groupDecisions(decs){
-  const out=[],seen=new Set();
-  for(const d of decs){
-    if(seen.has(d.kind))continue;
-    const same=decs.filter(x=>x.kind===d.kind);
-    if(same.length<3||!["question","start","review","recheck","problem"].includes(d.kind)){out.push(decisionCard(d));continue}
-    seen.add(d.kind);const box=el("details","decision calm");box.style.display="block";
-    const sum=el("summary");sum.style.cursor="pointer";const title={question:T(" ajan soru soruyor"," agents have questions"),start:T(" adım başlamaya hazır"," steps are ready"),review:T(" teslim incelemeni bekliyor"," deliveries to review"),recheck:T(" kontrol yenilenmeli"," checks need a rerun"),problem:T(" işte sorun var"," tasks have problems")}[d.kind];
-    sum.append(el("strong","",same.length+title),el("span","faint",T("  · aç","  · open")));box.append(sum);
-    const inner=el("div","stack");inner.style.marginTop="10px";inner.append(...same.map(decisionCard));
-    if(d.kind==="question")inner.prepend(button(T("Hepsini gerek yok say","Dismiss all"),async()=>{for(const x of same)await api("answered",{key:x.task});await sync(true)},"ghost"));
-    if(d.kind==="start")inner.prepend(button(T("Hepsini başlat","Start all"),async()=>{for(const x of same)await api("advance",{flow:x.flow,index:x.step}).catch(()=>{});await sync(true)},"primary"));
-    box.append(inner);out.push(box);
-  }
+/* decisions: one human sentence + one main button */
+function groupedDecisions(decs){
+  const out=[],starts=decs.filter(d=>d.kind==="start");const byFlow={};
+  for(const d of starts)(byFlow[d.flow]=byFlow[d.flow]||[]).push(d);
+  for(const d of decs){if(d.kind!=="start")out.push(decisionCard(d))}
+  for(const [fid,items] of Object.entries(byFlow)){const f=state.flows.find(x=>x.id===fid);if(!f)continue;
+    out.push(dcard("calm",gateAv("","▶"),T("Başlamaya hazır","Ready to start"),f.title+T(" süreci başlatılabilir."," can be started."),items.map(d=>who(d.agent)+": "+d.title).join(" · "),
+      [button(T("Başlat","Start"),async()=>{await api("startReady",{flow:fid});await sync(true)},"primary"),button(T("Otomatik yürüt","Run automatically"),async()=>{await api("flowAuto",{flow:fid,on:true});await sync(true)},"ghost")]))}
   return out;
 }
-const DK={permission:["İzin istiyor","Asks permission"],approve:["Onayın bekleniyor","Waiting for your approval"],buffer:["Yayına hazır","Ready to publish"],rejected:["Kontrolden geçmedi","Failed review"],
-  question:["Soru soruyor","Has a question"],problem:["Bir sorun oldu","Something went wrong"],review:["Teslim hazır","Delivery ready"],recheck:["Yeniden kontrol gerek","Needs a new check"],start:["Başlamaya hazır","Ready to start"]};
+function dcard(tone,icon,kind,title,detail,actions,code){
+  const c=el("article","decision "+tone),mid=el("div");mid.append(el("div","kind",kind),el("div","title",title));
+  if(detail)mid.append(el("div","detail",detail));if(code)mid.append(el("code","cmd",code));const r=el("div","row");r.append(...actions);c.append(icon,mid,r);return c;
+}
 function decisionCard(d){
-  const a=agent(d.agent),c=el("article","decision"+(["rejected","problem"].includes(d.kind)?" bad":["review","start"].includes(d.kind)?" calm":""));
-  const mid=el("div");mid.append(el("div","kind",(DK[d.kind]||[d.kind])[state.lang==="en"?1:0]+(a?" · "+a.name:"")),el("div","title",d.title));
-  const x=d.task&&state.tasks.find(t=>t.id===d.task);
-  let detail=d.detail||"";
-  if(d.kind==="permission"){const p=x?.requests?.[0]?.params;detail=p?.questions?.[0]?.question||p?.reason||p?.command||""}
-  if(d.kind==="rejected"&&x){const last=[...x.messages].reverse().find(m=>m.role==="agent");detail=readable(stripHandover(last?.text||"")).split("\n").filter(Boolean).slice(-4).join(" ")}
-  if(detail)mid.append(el("div","detail",readable(detail)));
-  const r=el("div","row");const open=()=>openDrawer(d.task);
-  if(d.kind==="permission")r.append(button(T("Aç ve yanıtla","Open"),open,"primary"));
-  if(d.kind==="approve")r.append(button(T("İncele ve onayla","Review and approve"),()=>approveFlow(d.flow,d.step),"primary"));
-  if(d.kind==="buffer")r.append(button(T("Gönderiyi hazırla","Prepare post"),()=>bufferForm(d.flow,d.step),"primary"));
-  if(d.kind==="rejected"){r.append(button(T("Düzeltmeye gönder","Send back for fixes"),()=>sendBack(d),"primary"),button(T("Aç","Open"),open))}
-  if(d.kind==="question")r.append(button(T("Yanıtla","Reply"),()=>{drawerTab="chat";openDrawer(d.task)},"primary"),button(T("Gerek yok","Dismiss"),async()=>{await api("answered",{key:d.task});await sync(true)},"ghost"));
-  if(d.kind==="problem")r.append(button(T("Tekrar dene","Retry"),async()=>{await api("message",{key:d.task,text:T("Kaldığın yerden devam et.","Continue where you left off.")});await sync(true)},"primary"),button(T("Aç","Open"),open));
-  if(d.kind==="review")r.append(button(T("İncele","Review"),()=>{drawerTab="files";openDrawer(d.task)},"primary"));
-  if(d.kind==="recheck")r.append(button(T("Yeniden kontrol ettir","Ask for a new check"),async()=>{await api("message",{key:d.task,text:T("Kontrol ettiğin teslim güncellendi. Yeniden kontrol et.","The delivery changed. Check again.")});await sync(true)},"primary"));
-  if(d.kind==="start")r.append(button(T("Başlat","Start"),async()=>{await api("advance",{flow:d.flow,index:d.step});await sync(true)},"primary"));
-  c.append(d.kind==="approve"||d.kind==="buffer"?gateAv("","✓"):av(a),mid,r);return c;
+  const a=agent(d.agent),x=d.task&&state.tasks.find(t=>t.id===d.task),f=d.flow&&state.flows.find(z=>z.id===d.flow);
+  const where=f?f.title:T("Tek görev","Single task"),open=()=>openDrawer(d.task);
+  if(d.kind==="permission"){const r=x?.requests?.[0],[verb,detail]=permissionText(x,r);
+    if(r?.kind?.includes("UserInput"))return dcard("you",av(a),T("Soru","Question"),who(d.agent)+" "+verb,detail,[button(T("Yanıtla","Reply"),open,"primary")]);
+    const ans=async allow=>{await api("answer",{key:x.id,request:r.key,allow,answers:{}});await sync(true)};
+    return dcard("you",av(a),T("İzin","Permission")+" · "+where,who(d.agent)+" "+verb,d.title,[button(T("İzin ver","Allow"),()=>ans(true),"primary"),button(T("Reddet","Deny"),()=>ans(false))],detail)}
+  if(d.kind==="approve")return dcard("you",gateAv("","✓"),T("Onay","Approval")+" · "+(d.detail||where),T("Onayın gerekiyor: ","Needs your approval: ")+d.title,T("Önceki adımlar bitti. Onaylarsan süreç devam eder.","Earlier steps are done. Approve to continue."),[button(T("İncele ve onayla","Review and approve"),()=>approveFlow(d.flow,d.step),"primary")]);
+  if(d.kind==="buffer")return dcard("you",gateAv("","✓"),T("Yayın","Publishing")+" · "+(d.detail||where),T("Gönderi hazır, Buffer'a eklemek için onayın gerekiyor","The post is ready. Approve to add it to Buffer"),d.title,[button(T("Gönderiyi hazırla","Prepare post"),()=>bufferForm(d.flow,d.step),"primary")]);
+  if(d.kind==="rejected"){const last=[...(x?.messages||[])].reverse().find(m=>m.role==="agent");const notes=readable(stripHandover(last?.text||"")).split("\n").filter(Boolean).slice(-3).join(" ");
+    const owners=(d.sources||[]).map(k=>who(state.tasks.find(t=>t.id===k)?.agent)).join(", ");
+    return dcard("bad",av(a),T("Kontrol","Review")+" · "+where,who(d.agent)+T(", "," did not pass ")+(owners||T("önceki adımın","the earlier"))+T(" işini geçirmedi"," work"),notes,[button(T("Düzeltmeye gönder","Send back for fixes"),()=>sendBack(d),"primary"),button(T("Notları oku","Read notes"),open,"ghost")])}
+  if(d.kind==="question")return dcard("you",av(a),T("Soru","Question")+" · "+where,who(d.agent)+T(" bir soru sordu"," asked a question"),d.detail,[button(T("Yanıtla","Reply"),()=>{drawerTab="chat";open()},"primary"),button(T("Gerek yok","Dismiss"),async()=>{await api("answered",{key:d.task});await sync(true)},"ghost")]);
+  if(d.kind==="problem"){const why=x?.status==="stopped"?T("Durduruldu.","It was stopped."):x?.status==="interrupted"?T("Agora kapanınca yarıda kaldı.","Interrupted when Agora closed."):T("Bir hata oldu.","An error occurred.");
+    return dcard("bad",av(a),T("Durdu","Stopped")+" · "+where,who(d.agent)+T(" işini bitiremedi"," could not finish"),d.title+" · "+why,[button(T("Yeniden başlat","Restart"),async()=>{await api("message",{key:d.task,text:T("Kaldığın yerden devam et.","Continue where you left off.")});await sync(true)},"primary"),button(T("Aç","Open"),open,"ghost")])}
+  if(d.kind==="review")return dcard("calm",av(a),T("Teslim","Delivery")+" · "+where,who(d.agent)+T(" işini bitirdi"," finished"),d.title,[button(T("Sonucu gör","See result"),open,"primary")]);
+  if(d.kind==="recheck")return dcard("you",av(a),T("Kontrol","Review")+" · "+where,who(d.agent)+T(" yeniden kontrol etmeli"," should check again"),d.title,[button(T("Yeniden kontrol ettir","Ask for a new check"),async()=>{await api("message",{key:d.task,text:T("Kontrol ettiğin iş güncellendi. Yeniden kontrol et.","The work changed. Check again.")});await sync(true)},"primary")]);
+  return dcard("calm",av(a),d.kind,d.title,"",[]);
 }
 async function sendBack(d){
   const x=state.tasks.find(t=>t.id===d.task);const last=[...(x?.messages||[])].reverse().find(m=>m.role==="agent");
-  const notes=T("Kontrolcünün notları:\n","Reviewer notes:\n")+(last?.text||"")+T("\n\nBu notlara göre teslimini düzelt.","\n\nFix your delivery based on these notes.");
+  const notes=T("Kontrolcünün notları:\n","Reviewer notes:\n")+(last?.text||"")+T("\n\nBu notlara göre işini düzelt.","\n\nFix your work based on these notes.");
   const targets=(d.sources||[]).filter(k=>state.tasks.some(t=>t.id===k&&!busy(t.status)));
   if(!targets.length)throw {code:"previousStage"};
   for(const k of targets)await api("message",{key:k,text:notes});
-  notice(T("Notlar ","Notes sent to ")+targets.length+T(" kişiye gönderildi. Düzeltince kontrol yeniden yapılacak."," people. The check reruns after the fixes."));await sync(true);
+  notice(T("Notlar iletildi. Düzeltme bitince kontrol yeniden yapılacak.","Notes sent. The check reruns after the fix."));await sync(true);
 }
 async function approveFlow(flow,index){
   const items=await api("reviewStage",{flow,index});const f=state.flows.find(x=>x.id===flow);
-  const body=items.map(p=>{const box=el("div","card stack");box.append(el("strong","",p.title));const d=el("details");d.append(el("summary","",T("Teslimi oku","Read delivery")),el("div","result",readable(p.summary)));box.append(d);return box});
-  modal(T("Onayla: ","Approve: ")+f.stages[index].title,[el("p","muted",T("Bu adımın girdileri aşağıda. Onaylarsan süreç devam eder.","These are the inputs. Approving lets the workflow continue.")),...body],
+  const body=items.map(p=>{const box=el("div","card stack");box.append(el("strong","",p.title));const dd=el("details");dd.append(el("summary","",T("Çıktıyı oku","Read output")),el("div","result",readable(stripHandover(p.summary))));box.append(dd);return box});
+  modal(T("Onayla: ","Approve: ")+f.stages[index].title,[el("p","muted",T("Önceki adımların çıktıları aşağıda. Onaylarsan süreç devam eder.","Outputs of the earlier steps are below. Approving continues the workflow.")),...body],
     [button(T("Vazgeç","Cancel"),close),button(T("Onayla","Approve"),async()=>{await api("approveStage",{flow,index,sources:items.map(p=>[p.id,p.revision])});close();await sync(true);notice(T("Onaylandı.","Approved."))},"primary")]);
 }
 
-/* ---------- drawer: task and person ---------- */
-function openDrawer(id){drawer=id;if(!String(id).startsWith("agent:")&&drawerTab==="person")drawerTab="result";sig="";render()}
+/* ---------- drawer ---------- */
+function openDrawer(id){drawer=id;if(drawerTab==="person")drawerTab="result";sig="";render()}
 function closeDrawer(){drawer=null;sig="";render()}
 function renderDrawer(){
   const d=$("drawer"),scrim=$("scrim");
   if(!drawer){d.hidden=true;scrim.hidden=true;return}
   d.hidden=false;scrim.hidden=false;
+  if(drawer==="chief:")return chiefDrawer();
   if(String(drawer).startsWith("agent:"))return personDrawer(drawer.slice(6));
   const x=state.tasks.find(t=>t.id===drawer);if(!x){d.hidden=true;scrim.hidden=true;return}
-  const a=agent(x.agent),hd=el("div","drawerHead"),info=el("div");
-  info.append(el("h2","",x.title),el("small","muted",(a?a.name+" · "+(a.role||""):"")+" · "+engineName(x.engine)));
+  const a=agent(x.agent),f=x.flow&&state.flows.find(z=>z.id===x.flow),hd=el("div","drawerHead"),info=el("div");
+  info.append(el("h2","",x.title),el("small","muted",who(x.agent)+(a?.role?" · "+a.role:"")+(f?" · "+f.title:"")));
   hd.append(av(a),info,button("×",closeDrawer,"ghost"));
-  const body=el("div","drawerBody");body.append(st(taskState(x)));
+  const body=el("div","drawerBody");
+  const s=taskState(x);const line=el("p","stateLine");line.append(st(s,say(s)));body.append(line);
   for(const r of x.requests||[])body.append(requestBox(x,r));
-  if(x.handover){const h=el("dl","handover");const rows=[["status",T("Durum","Status")],["files",T("Dosyalar","Files")],["checked",T("Nasıl kontrol etti","How checked")],["questions",T("Açık sorular","Open questions")]];
-    for(const [k,l] of rows)if(x.handover[k]){h.append(el("dt","",l),el("dd","",k==="status"?({done:T("Tamam","Done"),partial:T("Kısmen","Partial"),blocked:T("Takıldı","Blocked")}[x.handover[k]]||x.handover[k]):x.handover[k]))}
-    if(x.verdict)h.append(el("dt","",T("Kontrol","Review")),el("dd","",x.verdict==="pass"?T("Geçti","Passed"):T("Kaldı","Failed")));
-    body.append(h)}
-  const tabs=el("div","tabs");for(const [id,l] of [["result",T("Sonuç","Result")],["chat",T("Konuşma","Conversation")],["files",T("Değişiklikler","Changes")],["preview",T("Önizleme","Preview")]]){const b=el("button",drawerTab===id?"on":"",l);b.type="button";b.onclick=()=>{drawerTab=id;sig="";render()};tabs.append(b)}
+  if(x.handover){const h=el("dl","handover");for(const [k,l] of [["status",T("Durum","Status")],["files",T("Dosyalar","Files")],["checked",T("Nasıl kontrol etti","How checked")],["questions",T("Açık sorular","Open questions")]])
+    if(x.handover[k])h.append(el("dt","",l),el("dd","",k==="status"?({done:T("Tamam","Done"),partial:T("Kısmen","Partial"),blocked:T("Takıldı","Blocked")}[x.handover[k]]||x.handover[k]):x.handover[k]));
+    if(x.verdict)h.append(el("dt","",T("Kontrol","Review")),el("dd","",x.verdict==="pass"?T("Geçti","Passed"):T("Kaldı","Failed")));body.append(h)}
+  const tabs=el("div","tabs");for(const [id,l] of [["result",T("Çıktı","Output")],["chat",T("Konuşma","Conversation")],["files",T("Değişen dosyalar","Changed files")]]){const b=el("button",drawerTab===id?"on":"",l);b.type="button";b.onclick=()=>{drawerTab=id;sig="";render()};tabs.append(b)}
   body.append(tabs);const view=el("div","stack");body.append(view);
-  if(drawerTab==="result"){const last=[...x.messages].reverse().find(m=>m.role==="agent");view.append(last?el("div","result",readable(x.handover?stripHandover(last.text):last.text)):el("p","faint",busy(x.status)?T("Çalışıyor, sonuç burada görünecek.","Working. The result will appear here."):T("Henüz sonuç yok.","No result yet.")))}
-  else if(drawerTab==="chat"){
-    const chat=el("div","chat");chat.style.maxHeight="none";for(const m of x.messages)chat.append(el("div","msg "+m.role,m.role==="error"?(words[m.text]?t(m.text):m.text):readable(m.text)));view.append(chat);
-    if(x.status!=="applied"){const c=el("div","composer"),ta=el("textarea");ta.id="taskInput";ta.rows=2;ta.placeholder=T("Ek talimat ya da yanıt yaz","Write a follow up or answer");c.append(ta,button(T("Gönder","Send"),async()=>{await api("message",{key:x.id,text:ta.value});ta.value="";if(x.handover?.questions)await api("answered",{key:x.id}).catch(()=>{});await sync(true)},"primary"));view.append(c)}
-  }else if(drawerTab==="files"){view.append(el("p","faint",T("Yükleniyor…","Loading…")));api("diff",{key:x.id}).then(r=>{const out=[];out.push(el("p","muted",r.files.length?r.files.length+T(" dosya değişti"," files changed"):T("Dosya değişmedi.","No file changes.")));if(r.files.length){const ul=el("ul");r.files.forEach(f=>ul.append(el("li","",f)));out.push(ul,el("pre","",r.patch||""))}view.replaceChildren(...out)}).catch(e=>view.replaceChildren(el("p","err",errorText(e))))}
-  else{view.append(el("p","faint",T("Yükleniyor…","Loading…")));api("preview",{key:x.id}).then(url=>{if(url){const f=el("iframe");f.sandbox="allow-scripts";f.src=url;view.replaceChildren(f)}else view.replaceChildren(el("p","faint",T("Bu iş için web önizlemesi yok. Sonuç sekmesine bak.","No web preview for this task. See Result.")))}).catch(e=>view.replaceChildren(el("p","err",errorText(e))))}
+  if(drawerTab==="result"){const last=[...x.messages].reverse().find(m=>m.role==="agent");view.append(last?el("div","result",readable(stripInsight(x.handover?stripHandover(last.text):last.text))):el("p","faint",busy(x.status)?T("Çalışıyor. Çıktı burada görünecek.","Working. The output will appear here."):T("Henüz çıktı yok.","No output yet.")))}
+  else if(drawerTab==="chat"){const chat=el("div","chat");chat.style.maxHeight="none";for(const m of x.messages)chat.append(el("div","msg "+m.role,m.role==="error"?(words[m.text]?t(m.text):m.text):readable(stripInsight(m.text))));view.append(chat);
+    if(x.status!=="applied"){const c=el("div","composer"),ta=el("textarea");ta.id="taskInput";ta.rows=2;ta.placeholder=T("Ek talimat ya da yanıt yaz","Write a follow up or an answer");c.append(ta,button(T("Gönder","Send"),async()=>{await api("message",{key:x.id,text:ta.value});ta.value="";if(x.handover?.questions)await api("answered",{key:x.id}).catch(()=>{});await sync(true)},"primary"));view.append(c)}}
+  else{view.append(el("p","faint",T("Yükleniyor…","Loading…")));api("diff",{key:x.id}).then(r=>{const out=[el("p","muted",r.files.length?r.files.length+T(" dosya değişti."," files changed."):T("Dosya değişmedi.","No file changes."))];if(r.files.length){const ul=el("ul");r.files.forEach(n=>ul.append(el("li","",n)));const det=el("details");det.append(el("summary","",T("Teknik ayrıntı (fark)","Technical diff")),el("pre","",r.patch||""));out.push(ul,det)}view.replaceChildren(...out)}).catch(e=>view.replaceChildren(el("p","err",errorText(e))))}
   const foot=el("div","drawerFoot");
   if(busy(x.status))foot.append(button(T("Durdur","Stop"),async()=>{await api("stop",{key:x.id});await sync(true)},"danger"));
   else if(x.status==="queued")foot.append(button(T("Sıradan çıkar","Remove from queue"),async()=>{await api("dequeue",{key:x.id});await sync(true)}));
-  else if(x.status!=="applied"){foot.append(button(T("Başka ajana ver","Hand off"),()=>newTask(x.id)),button(T("Projeye al","Apply to project"),()=>confirmApply(x),"primary"))}
+  else if(x.status!=="applied"){foot.append(button(T("Önizle","Preview"),async()=>{const url=await api("preview",{key:x.id});if(!url){notice(T("Bu iş için web önizlemesi yok.","No web preview for this task."));return}const fr=el("iframe");fr.sandbox="allow-scripts";fr.src=url;modal(T("Önizleme","Preview"),[fr],[button(T("Kapat","Close"),close,"primary")],true)},"ghost"),button(T("Başka ajana ver","Hand off"),()=>newTask(x.id)),button(T("Proje klasörüne kaydet","Save to project folder"),()=>confirmApply(x),"primary"))}
   d.replaceChildren(hd,body,foot);
 }
 function requestBox(x,r){
-  const n=el("div","request"),p=r.params,inputs={};
-  n.append(el("strong","",r.kind.includes("UserInput")?T("Ajan soruyor","The agent asks"):T("Ajan izin istiyor","The agent asks permission")));
+  const n=el("div","request"),p=r.params,inputs={},[verb,detail]=permissionText(x,r);
+  n.append(el("strong","",who(x.agent)+" "+verb));
   if(r.kind.includes("UserInput")){for(const q of p.questions){const i=el("input");i.type=q.isSecret?"password":"text";n.append(field(q.question,i));inputs[q.id]=i}}
-  else{n.append(el("p","",p.reason||p.command||""));const det=el("details");det.append(el("summary","",T("Teknik ayrıntı","Technical detail")),el("pre","",JSON.stringify(p,null,2)));n.append(det)}
+  else{if(detail)n.append(el("code","cmd",detail));if(p.reason&&p.reason!==detail)n.append(el("p","faint",p.reason))}
   const row=el("div","row"),answer=async allow=>{await api("answer",{key:x.id,request:r.key,allow,answers:Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value]))});await sync(true)};
   row.append(button(r.kind.includes("UserInput")?T("Yanıtla","Reply"):T("İzin ver","Allow"),()=>answer(true),"primary"));if(!r.kind.includes("UserInput"))row.append(button(T("Reddet","Deny"),()=>answer(false)));n.append(row);return n;
 }
 async function confirmApply(x){
-  const d=await api("diff",{key:x.id});if(!d.files.length){notice(T("Projeye alınacak dosya değişikliği yok.","No file changes to apply."));return}
-  modal(T("Projeye al","Apply to project"),[el("p","",d.files.length+T(" dosya projene kopyalanacak:"," files will be copied into your project:")),el("pre","",d.files.join("\n")),el("p","faint",x.project)],
-    [button(T("Vazgeç","Cancel"),close),button(T("Projeye al","Apply"),async()=>{await api("apply",{key:x.id,expected:d.digest});close();await sync(true);notice(T("Projeye alındı.","Applied."))},"primary")]);
+  const d=await api("diff",{key:x.id});if(!d.files.length){notice(T("Kaydedilecek dosya yok. Çıktı sadece metin.","No files to save. The output is text only."));return}
+  modal(T("Proje klasörüne kaydet","Save to project folder"),[el("p","",d.files.length+T(" dosya proje klasörüne kopyalanacak:"," files will be copied to the project folder:")),el("pre","",d.files.join("\n")),el("p","faint",x.project)],
+    [button(T("Vazgeç","Cancel"),close),button(T("Kaydet","Save"),async()=>{await api("apply",{key:x.id,expected:d.digest});close();await sync(true);notice(T("Proje klasörüne kaydedildi.","Saved to the project folder."))},"primary")]);
 }
 function personDrawer(id){
   const a=agent(id),d=$("drawer");if(!a){drawer=null;return}
   const hd=el("div","drawerHead"),info=el("div");info.append(el("h2","",a.name),el("small","muted",a.role||""));hd.append(av(a,"l"),info,button("×",closeDrawer,"ghost"));
   const body=el("div","drawerBody"),chips=el("div","row");chips.append(el("span","chip",engineName(a.engine)));if(a.reviewer)chips.append(el("span","chip accent",T("Kontrolcü","Reviewer")));if(state.chief===id)chips.append(el("span","chip accent",T("Yönetici","Lead")));body.append(chips);
   const text=a.duty||a.description;if(text)body.append(el("p","",text));
-  if(a.reviewer)body.append(el("p","muted",T("Bağımsız kontrolcü: KARAR: GEÇTİ demediği teslim bir sonraki adıma geçmez.","Independent reviewer: work it does not pass cannot move on.")));
-  const mine=workTasks().filter(x=>x.agent===id).slice(0,8);
-  if(mine.length){const l=el("div","list");l.append(...mine.map(taskLine));body.append(el("h3","",T("Son işleri","Recent work")),l)}
-  const notes=el("details");notes.append(el("summary","",T("Ajanın notları","Agent notes")));notes.ontoggle=async()=>{if(!notes.open||notes.dataset.ok)return;notes.dataset.ok=1;const m=await api("agentMemory",{agent:id});notes.append(el("pre","",m||T("Henüz not yok. Her işin sonunda öğrendiğini buraya ekler.","No notes yet. It adds what it learns after each task.")))};body.append(notes);
+  if(a.reviewer)body.append(el("p","muted",T("Kontrolcü: geçirmediği iş bir sonraki adıma geçmez.","Reviewer: work it does not pass cannot move on.")));
+  const mine=state.tasks.filter(x=>!x.chat&&x.agent===id).slice(0,8);
+  if(mine.length){const l=el("div","list");mine.forEach(x=>l.append(taskRow(x)));body.append(el("h3","",T("Son işleri","Recent work")),l)}
+  const notes=el("details");notes.append(el("summary","",T("Öğrendikleri (hafıza)","What it learned (memory)")));notes.ontoggle=async()=>{if(!notes.open||notes.dataset.ok)return;notes.dataset.ok=1;const m=await api("agentMemory",{agent:id});notes.append(el("pre","",m||T("Henüz yok. Her işin sonunda öğrendiğini buraya ekler.","Nothing yet.")))};body.append(notes);
   if(a.instructions){const ins=el("details");ins.append(el("summary","",T("Talimatları","Instructions")),el("pre","",a.instructions));body.append(ins)}
   const foot=el("div","drawerFoot");foot.append(button(T("Düzenle","Edit"),()=>editAgent(a)),button(T("Görev ver","Give a task"),()=>newTask(null,id),"primary"));
   d.replaceChildren(hd,body,foot);
@@ -294,84 +372,86 @@ function personDrawer(id){
 /* ---------- new task ---------- */
 function newTask(parent=null,personId=null){
   if(state.account!=="connected"&&state.claude!=="connected"){go("settings");notice(T("Önce ChatGPT ya da Claude hesabını bağla.","Connect ChatGPT or Claude first."));return}
-  const people=roster();const who=select(people.map(a=>[a.id,a.name+" · "+(a.role||"")]),personId||people[0]?.id);
+  const people=roster();const whoSel=select(people.map(a=>[a.id,a.name+" · "+(a.role||"")]),personId||people[0]?.id);
   const what=input("",T("Ne yapılsın? Ne kadar açık yazarsan o kadar iyi.","What should be done? Be specific."),true);what.rows=4;
   const eng=select([["codex","Codex",state.account!=="connected"],["claude","Claude",state.claude!=="connected"]]);
-  const sync2=()=>{const a=agent(who.value);if(a){const want=a.engine==="claude"&&state.claude==="connected"?"claude":a.engine==="codex"&&state.account==="connected"?"codex":state.claude==="connected"?"claude":"codex";eng.value=want}};who.onchange=sync2;sync2();
-  const parentTask=parent&&state.tasks.find(t=>t.id===parent);
-  modal(parentTask?T("Başka ajana ver","Hand off"):T("Görev ver","New task"),[...(parentTask?[el("p","muted",T("Bu işin sonucu da verilecek: ","This result goes along: ")+parentTask.title)]:[]),field(T("Kime","To"),who),field(T("Görev","Task"),what),field(T("Hangi araçla","Tool"),eng,T("Ajanın varsayılan aracı seçili.","The agent's default tool is selected."))],
-    [button(T("Vazgeç","Cancel"),close),button(T("Başlat","Start"),async()=>{const id=await api("create",{text:what.value,engine:eng.value,parent,agent:who.value});close();drawerTab="result";drawer=id;await sync(true)},"primary")]);
+  const pick=()=>{const a=agent(whoSel.value);if(a)eng.value=a.engine==="claude"&&state.claude==="connected"?"claude":a.engine==="codex"&&state.account==="connected"?"codex":state.claude==="connected"?"claude":"codex"};whoSel.onchange=pick;pick();
+  const pt=parent&&state.tasks.find(t=>t.id===parent);
+  modal(pt?T("Başka ajana ver","Hand off"):T("Tek görev ver","Give a single task"),[...(pt?[el("p","muted",T("Bu işin çıktısı da verilecek: ","This output goes along: ")+pt.title)]:[el("p","hint",T("Birden fazla kişinin sırayla çalışacağı işler için Pano'daki kutuya yaz, yönetici süreç kursun.","For work that passes between people, write in the box on the Board and the lead sets up a workflow."))]),field(T("Kime","To"),whoSel),field(T("Görev","Task"),what),field(T("Hangi araçla","Tool"),eng)],
+    [button(T("Vazgeç","Cancel"),close),button(T("Başlat","Start"),async()=>{const id=await api("create",{text:what.value,engine:eng.value,parent,agent:whoSel.value});close();drawerTab="result";drawer=id;await sync(true)},"primary")]);
 }
 
 /* ---------- projects ---------- */
 function projectMenu(){
-  const items=[];
-  for(const p of (state.recent||[]).filter(p=>p!==state.project).slice(0,6))items.push(button(p.split(/[\\/]/).pop(),async()=>{await api("reopen",{path:p});close();go("today")},"line"));
-  const name=input("",T("Yeni projenin adı","New project name"));
-  modal(T("Proje","Project"),[...(items.length?[el("h3","",T("Son projeler","Recent")),el("div","list")]:[]),field(T("Yeni proje","New project"),name,T("Agora boş bir klasör açar, ekibin orada çalışır.","Agora creates an empty folder for your team.")),
-    el("div","row")],[button(T("Bilgisayardan klasör seç","Choose a folder"),async()=>{await api("pick");close();go("today")}),button(T("Oluştur","Create"),async()=>{await api("newProject",{name:name.value});close();go("today")},"primary")]);
-  if(items.length)$("modalBody").querySelector(".list").append(...items);
-  const ex=$("modalBody").querySelector(".row:last-child");ex.append(button(T("Örnek pazarlama ofisi","Sample marketing studio"),async()=>{await api("marketing");close();go("today")},"ghost"),button(T("Kıyı web örneği","Kıyı web sample"),async()=>{await api("example");close();go("today")},"ghost"));
+  const name=input("",T("Örn. kampany Instagram","E.g. Instagram"));name.id="newProjName";
+  modal(T("Yeni proje","New project"),[el("p","muted",T("Her proje ayrı bir iştir: kendi ekibi, süreçleri ve klasörü olur.","Each project has its own team, workflows and folder.")),field(T("Proje adı","Project name"),name)],
+    [button(T("Var olan klasörü seç","Use an existing folder"),async()=>{await api("pick");close();go("board")},"ghost"),button(T("Vazgeç","Cancel"),close),button(T("Oluştur","Create"),async()=>{await api("newProject",{name:name.value});close();go("board")},"primary")]);
+}
+
+/* ---------- outputs ---------- */
+function outputsPage(){
+  const done=state.tasks.filter(x=>!x.chat&&["ready","applied"].includes(x.status));
+  const out=[head(T("Çıktılar","Outputs"),done.length?done.length+T(" iş bitti. Birine tıkla, çıktısını oku."," finished. Click one to read it."):T("Henüz biten iş yok.","Nothing finished yet."))];
+  const groups=[...state.flows.map(f=>[f.title,done.filter(x=>x.flow===f.id)]),[T("Tek görevler","Single tasks"),done.filter(x=>!x.flow)]].filter(g=>g[1].length);
+  for(const [title,items] of groups){const s=sec(title);const l=el("div","list");
+    for(const x of items){const b=el("button","trow");b.type="button";const mid=el("span");const files=x.handover?.files&&!/^(yok|-|none)$/i.test(x.handover.files)?" · "+x.handover.files:"";
+      mid.append(el("strong","",x.title),el("small","faint",who(x.agent)+(x.created?" · "+new Date(x.created*1000).toLocaleDateString(state.lang==="en"?"en-GB":"tr-TR",{day:"numeric",month:"short"}):"")+files));
+      const tag=x.status==="applied"?el("span","chip accent",T("Klasöre kaydedildi","Saved")):el("span","chip",T("Okunmayı bekliyor","To read"));
+      b.append(av(agent(x.agent),"s"),mid,tag);b.onclick=()=>{drawerTab="result";openDrawer(x.id)};l.append(b)}
+    s.append(l);out.push(s)}
+  return out;
 }
 
 /* ---------- flows ---------- */
 function levels(f){const d=[];f.stages.forEach((s,i)=>{d[i]=s.deps.length?1+Math.max(...s.deps.map(j=>d[j]??0)):0});return d}
-function flowProgress(f){const s=state.flowStatus?.[f.id]||[];const done=s.filter(x=>["done","approved","delivered"].includes(x.state)).length;return [done,f.stages.length,s]}
 function flowsPage(){
-  const out=[head(T("Süreçler","Workflows"),T("Bir süreç, işin kimden kime geçeceğini anlatır. Her aşamadaki işler aynı anda çalışır.","A workflow is who passes work to whom. Work in the same stage runs in parallel."),
-    button(T("+ Yeni süreç","+ New workflow"),()=>builder(),"primary"))];
-  if(!state.flows.length){
-    const c=el("div","card stack");c.append(el("h2","",T("İlk sürecini kur","Set up your first workflow")));
-    const r=el("div","stack");
-    r.append(optionRow(T("Yöneticine anlat","Tell your lead"),T("Ne istediğini düz yazıyla anlat, süreci yönetici önersin.","Describe it in plain words, the lead proposes a workflow."),()=>{go("today");setTimeout(()=>$("chiefInput")?.focus(),50)}),
-      optionRow(T("Hazır şablondan kur","Use a template"),T("18 kişilik pazarlama ekibi ve 3 süreç: Kampanya, Reels, Rehber.","An 18 person marketing team and 3 workflows."),async()=>{await api("addCompany");await sync(true)}),
-      optionRow(T("Kendin kur","Build it yourself"),T("Adım adım: kim, ne yapacak, ne zaman.","Step by step: who, what, when."),()=>builder()));
-    c.append(r);out.push(c);return out;
-  }
-  const g=el("div","flows");
-  for(const f of [...state.flows].reverse()){
-    const [done,total,s]=flowProgress(f);const b=el("button","flowCard");b.type="button";
-    const top=el("div","row");top.style.justifyContent="space-between";top.append(el("h3","",f.title),el("span","faint",done+"/"+total));
-    const bar=el("div","bar"),fill=el("b");fill.style.width=(total?done/total*100:0)+"%";bar.append(fill);
-    const counts=el("div","row");for(const k of ["running","approve","needsYou","rejected","ready"]){const n=s.filter(x=>x.state===k).length;if(n)counts.append(st(k,lab(k)+" "+n))}
-    if(f.auto)counts.append(el("span","chip accent",T("Otomatik","Auto")));
-    b.append(top);if(f.brief)b.append(el("p","",f.brief));b.append(bar,counts);b.onclick=()=>{flowOpen=f.id;store.set("agoraFlow",f.id);go("flow")};g.append(b);
-  }
-  out.push(g);return out;
+  const out=[head(T("Süreçler","Workflows"),T("Süreç, bir işin ekipte kimden kime geçeceğidir.","A workflow is how work passes between your team."),button(T("+ Yeni süreç","+ New workflow"),()=>builder(),"primary"))];
+  const opts=el("div","list");
+  opts.append(optionRow(T("Yöneticiye anlat","Tell the lead"),T("Ne istediğini yaz, kim ne yapacak o önersin.","Describe it, the lead proposes who does what."),()=>{go("board");setTimeout(()=>$("askInput")?.focus(),50)}),
+    optionRow(T("Kendin kur","Build it yourself"),T("Adım adım: kim, ne yapacak, ne zaman.","Step by step: who, what, when."),()=>builder()));
+  if(!state.companyFlows?.[state.project]?.reels)opts.append(optionRow(T("Hazır pazarlama şablonu","Marketing template"),T("18 kişilik ekip ve 3 süreç: Kampanya, Reels, Rehber.","An 18 person team and 3 workflows."),async()=>{await api("addCompany");await sync(true)}));
+  if(!state.flows.length){out.push(opts);return out}
+  const l=el("div","list");for(const f of [...state.flows].reverse())l.append(flowRow(f));out.push(l);
+  const more=el("details","moreWays");more.append(el("summary","",T("Yeni süreç kurmanın yolları","Ways to add a workflow")),opts);out.push(more);
+  return out;
 }
-function optionRow(title,text,fn){const b=el("button","line");b.type="button";const m=el("span");m.append(el("strong","",title),el("small","muted",text));b.append(el("span","chip accent","→"),m,el("span"));b.onclick=async()=>{try{await fn()}catch(e){report(e)}};return b}
+function optionRow(title,text,fn){const b=el("button","trow");b.type="button";const m=el("span");m.append(el("strong","",title),el("small","muted",text));b.append(el("span","chip accent","+"),m,el("span"));b.onclick=async()=>{try{await fn()}catch(e){report(e)}};return b}
 function flowPage(f){
-  const [done,total,s]=flowProgress(f);const lv=levels(f),max=Math.max(0,...lv);
+  const n=flowNow(f),lv=levels(f),max=Math.max(0,...lv),st2=state.flowStatus?.[f.id]||[];
   const started=state.tasks.some(x=>x.flow===f.id)||Object.keys(f.deliveries||{}).length>0;
-  const auto=el("label","toggle"),cb=el("input");cb.type="checkbox";cb.checked=!!f.auto;cb.onchange=async()=>{try{await api("flowAuto",{flow:f.id,on:cb.checked});await sync(true);notice(cb.checked?T("Otomatik: hazır olan adımlar kendiliğinden başlar, onay adımlarında durur.","Auto: ready steps start by themselves and stop at approvals."):T("Otomatik kapandı.","Auto is off."))}catch(e){report(e)}};auto.append(cb,document.createTextNode(T("Otomatik yürüt","Run automatically")));
-  const ready=s.filter(x=>x.state==="ready").length;
-  const acts=[auto];if(ready&&!f.auto)acts.push(button(T("Hazır olanları başlat","Start ready steps")+" ("+ready+")",async()=>{await api("startReady",{flow:f.id});await sync(true)},"primary"));
-  acts.push(button(started?T("Kopyasını düzenle","Edit a copy"):T("Düzenle","Edit"),()=>builder(f,started)));
-  const back=button("← "+T("Süreçler","Workflows"),()=>go("flows"),"link");
-  const out=[back,head(f.title,done+"/"+total+" "+T("adım bitti","steps done"),...acts)];
+  const auto=el("label","toggle"),cb=el("input");cb.type="checkbox";cb.checked=!!f.auto;cb.onchange=async()=>{try{await api("flowAuto",{flow:f.id,on:cb.checked});await sync(true)}catch(e){report(e)}};
+  auto.append(cb,document.createTextNode(T("Otomatik yürüt","Run automatically")));auto.title=T("Açıkken hazır olan adım kendiliğinden başlar, onay adımında durur.","When on, ready steps start by themselves and stop at approvals.");
+  const ready=st2.filter(x=>x.state==="ready").length;const acts=[auto];
+  if(ready&&!f.auto)acts.push(button(T("Başlat","Start"),async()=>{await api("startReady",{flow:f.id});await sync(true)},"primary"));
+  acts.push(button(started?T("Kopyasını düzenle","Edit a copy"):T("Düzenle","Edit"),()=>builder(f,started),"ghost"));
+  const sub=n.finished?T("Tamamlandı","Finished"):n.done+"/"+n.total+T(" adım bitti"," steps done")+(f.auto?T(" · otomatik yürüyor"," · running automatically"):T(" · elle başlatılıyor"," · started by hand"));
+  const out=[button("← "+T("Süreçler","Workflows"),()=>go("flows"),"link"),head(f.title,sub,...acts)];
   if(f.brief){const b=el("p","muted clamp",f.brief);b.title=f.brief;b.style.marginBottom="18px";out.push(b)}
-  const wrap=el("div","stages");
+  const list=el("ol","timeline");
   for(let L=0;L<=max;L++){
-    const row=el("div","stage"),label=el("div","stageLabel",(L+1)+". "+T("aşama","stage")),steps=el("div","steps");
-    f.stages.forEach((step,i)=>{if(lv[i]!==L)return;steps.append(stepCard(f,step,i,s[i]||{state:"waiting"}))});
-    row.append(label,steps);wrap.append(row);
+    const idx=f.stages.map((s,i)=>i).filter(i=>lv[i]===L);
+    const li=el("li","tstage");const h=el("div","tstageHead",T("Aşama ","Stage ")+(L+1)+(idx.length>1?T(" · bu işler aynı anda yapılır"," · these run in parallel"):""));li.append(h);
+    for(const i of idx)li.append(stepRow(f,i,st2[i]||{state:"waiting"}));
+    list.append(li);
   }
-  out.push(wrap);return out;
+  out.push(list);return out;
 }
-function stepCard(f,step,i,info){
-  const a=agent(step.agent),gate=step.kind==="approval",b=el("button","step "+info.state+(gate?" gate":""));b.type="button";
-  const who=el("div","who");
-  if(gate){who.append(gateAv("s","✓"),el("span","",step.action==="buffer"?T("Senin onayın · Buffer","Your approval · Buffer"):T("Senin onayın","Your approval")))}
-  else{who.append(av(a,"s"),el("span","",(a?.name||step.agent)+(a?.reviewer?" · "+T("kontrol","review"):"")))}
-  b.append(who,el("div","what",step.title),st(info.state));
-  if(step.deps.length){const names=step.deps.map(j=>{const s=f.stages[j];return s.kind==="approval"?T("onay","approval"):agent(s.agent)?.name||s.agent});b.append(el("div","from","← "+[...new Set(names)].join(", ")))}
-  b.onclick=async()=>{try{
-    if(info.task)return openDrawer(info.task);
-    if(info.state==="approve")return step.action==="buffer"?bufferForm(f.id,i):approveFlow(f.id,i);
-    if(info.state==="ready"){await api("advance",{flow:f.id,index:i});await sync(true);return}
-    notice(info.state==="blocked"?t("reviewFailed"):T("Bu adım, önceki adımlar bitince başlar.","This step starts when the earlier steps finish."));
-  }catch(e){report(e)}};
-  return b;
+const ICON={done:"✓",approved:"✓",delivered:"✓",running:"…",queued:"…",needsYou:"!",approve:"!",rejected:"×",problem:"×",blocked:"×",stale:"↻",ready:"▶",waiting:""};
+function stepRow(f,i,info){
+  const step=f.stages[i],a=agent(step.agent),gate=step.kind==="approval",r=el("div","tstep "+info.state);
+  const icon=el("span","ticon "+info.state,ICON[info.state]||"");
+  const mid=el("div");const whoLine=el("div","twho");
+  if(gate)whoLine.append(el("strong","",step.action==="buffer"?T("Sen · onay ve Buffer","You · approval and Buffer"):T("Sen · onay","You · approval")));
+  else{whoLine.append(av(a,"s"),el("strong","",who(step.agent)),el("span","faint",a?.role?" · "+a.role:""));if(a?.reviewer)whoLine.append(el("span","chip",T("kontrol","review")))}
+  mid.append(whoLine,el("div","twhat",step.title),el("div","treason",stepReason(f,i,info)));
+  const act=el("div","row");const x=info.task&&state.tasks.find(t=>t.id===info.task);
+  if(info.state==="approve")act.append(button(step.action==="buffer"?T("Gönderiyi hazırla","Prepare post"):T("İncele ve onayla","Review and approve"),()=>step.action==="buffer"?bufferForm(f.id,i):approveFlow(f.id,i),"primary"));
+  else if(info.state==="ready"&&!f.auto)act.append(button(T("Başlat","Start"),async()=>{await api("advance",{flow:f.id,index:i});await sync(true)},"primary"));
+  else if(info.state==="needsYou")act.append(button(T("İzni gör","See request"),()=>openDrawer(info.task),"primary"));
+  else if(info.state==="problem")act.append(button(T("Yeniden başlat","Restart"),async()=>{await api("message",{key:info.task,text:T("Kaldığın yerden devam et.","Continue where you left off.")});await sync(true)},"primary"));
+  if(x&&["done","rejected","stale"].includes(info.state))act.append(button(info.state==="rejected"?T("Notları oku","Read notes"):T("Çıktıyı gör","See output"),()=>{drawerTab="result";openDrawer(x.id)},"ghost"));
+  else if(x&&["running","queued"].includes(info.state))act.append(button(T("Aç","Open"),()=>openDrawer(x.id),"ghost"));
+  r.append(icon,mid,act);return r;
 }
 
 /* builder: simple rows. when = after (önceki aşamadan sonra) | with (öncekiyle aynı anda) | custom */
@@ -543,7 +623,7 @@ async function phoneAccess(info){
 }
 
 /* ---------- boot ---------- */
-$("modalForm").onsubmit=e=>e.preventDefault();$("projectBtn").onclick=projectMenu;$("newTaskBtn").onclick=()=>newTask();$("closeModal").onclick=close;$("scrim").onclick=closeDrawer;
+$("modalForm").onsubmit=e=>e.preventDefault();$("closeModal").onclick=close;$("scrim").onclick=closeDrawer;
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&drawer&&!$("dialog").open)closeDrawer()});
 async function tick(){if(onPhone&&!key){phonePair();return}if(polling)return;polling=true;try{await sync()}catch(e){if(e?.code!=="pairRequired")report(e)}finally{polling=false}}
 tick();setInterval(tick,1200);

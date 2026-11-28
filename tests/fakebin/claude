@@ -28,6 +28,12 @@ for line in sys.stdin:
         print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}), flush=True)
         print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text, "usage": {"input_tokens": 50, "output_tokens": 40}}), flush=True)
         break
+    if "rehberi yaz" in prompt and os.environ.get("FAKE_ASK"):
+        print(json.dumps({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash",
+              "input": {"command": "npm install markdown-it"}, "description": "Install a markdown package"}}), flush=True)
+        for line2 in sys.stdin:
+            if json.loads(line2).get("type") == "control_response":
+                break
     verdict = ""
     if "bağımsız kontrolcüsün" in prompt:
         verdict = "\nKARAR: " + ("KALDI" if os.path.exists(os.environ.get("FAKE_FAIL", "/nonexistent")) else "GEÇTİ")

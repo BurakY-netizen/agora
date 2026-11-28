@@ -8,6 +8,10 @@ import threading
 import uuid
 from workspace import StudioError
 
+SAFE_TOOLS = ("Read", "Glob", "Grep", "LS", "Edit", "MultiEdit", "Write", "NotebookEdit", "TodoWrite", "WebSearch", "WebFetch",
+              "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(find:*)", "Bash(grep:*)",
+              "Bash(pwd)", "Bash(tree:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)")
+
 
 def binary():
     found = shutil.which("claude.exe" if os.name == "nt" else "claude")
@@ -106,7 +110,10 @@ class Session:
             if account != "connected":
                 raise StudioError("claude_" + account)
             args = [binary(), "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--permission-mode", "default", "--permission-prompt-tool", "stdio"]
+                    "--verbose", "--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio",
+                    # Each task runs in its own copy of the project, so reading and editing there is safe.
+                    # Anything else (installing, network commands, other shell commands) still asks the owner.
+                    "--allowedTools", ",".join(SAFE_TOOLS)]
             if self.task.get("thread"):
                 args += ["--resume", self.task["thread"]]
             with self.lock:
