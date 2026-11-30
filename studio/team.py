@@ -1,7 +1,14 @@
 """Persistent agent profiles and ordered, user-controlled project workflows."""
 import uuid
+import re
 
 import workspace
+
+
+def unaccepted_partial(task):
+    """The agent said its delivery is partial or stuck and the owner has not accepted this revision."""
+    return (task.get("handover") or {}).get("status") in ("partial", "blocked") and task.get("accepted") != task.get("revision")
+
 from workspace import StudioError
 
 
@@ -29,7 +36,7 @@ def default_team():
 
 class Team:
     def profile(self, name, role, duty, description="", engine="codex", avatar=0, key=None, department=None,
-                instructions=None, reviewer=None):
+                instructions=None, reviewer=None, model=None):
         if not name.strip() or engine not in ("codex", "claude") or not 0 <= int(avatar) < 18:
             raise StudioError("invalidProfile")
         with self.lock:
@@ -50,6 +57,10 @@ class Team:
                 entry["instructions"] = instructions.strip()
             if reviewer is not None:
                 entry["reviewer"] = reviewer is True
+            if model is not None:
+                if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._:\-]{0,60}", model.strip()):
+                    raise StudioError("invalidProfile")
+                entry["model"] = model.strip()
             if department is not None:
                 if department not in ("research","design","engineering","growth","quality","coordination","unassigned"):
                     raise StudioError("invalidProfile")
@@ -123,6 +134,8 @@ class Team:
                     raise StudioError("reviewFailed",task["title"])
                 if not task or task["status"] not in ("ready","applied") or task["id"] in self.sessions:
                     raise StudioError("previousStage")
+                if unaccepted_partial(task):
+                    raise StudioError("partial",task["title"])
                 if task.get("sources") is not None:
                     if task.get("verdict")!="pass":
                         raise StudioError("reviewFailed",task["title"])

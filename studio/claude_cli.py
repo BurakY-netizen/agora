@@ -114,6 +114,8 @@ class Session:
                     # Each task runs in its own copy of the project, so reading and editing there is safe.
                     # Anything else (installing, network commands, other shell commands) still asks the owner.
                     "--allowedTools", ",".join(SAFE_TOOLS)]
+            if self.task.get("model"):
+                args += ["--model", self.task["model"]]
             if self.task.get("thread"):
                 args += ["--resume", self.task["thread"]]
             with self.lock:

@@ -21,9 +21,11 @@ from workspace import StudioError
 
 
 from team import Team, default_team
+from library import Library
+from version import VERSION
 
 
-class Studio(Team, Publishing, Operations, Overview):
+class Studio(Team, Publishing, Operations, Overview, Library):
     def __init__(self, home):
         self.home = Path(home)
         self.home.mkdir(parents=True, exist_ok=True)
@@ -70,7 +72,8 @@ class Studio(Team, Publishing, Operations, Overview):
     def save(self):
         tmp = self.file.with_suffix(".tmp")
         with tmp.open("w", encoding="utf-8") as stream:
-            json.dump(self.data, stream, ensure_ascii=True)
+            shown = getattr(self, "_shown_project", None)
+            json.dump(dict(self.data, project=shown) if shown else self.data, stream, ensure_ascii=True)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, self.file)
@@ -87,7 +90,7 @@ class Studio(Team, Publishing, Operations, Overview):
             result.pop("ops", None)
             statuses = {f["id"]: self.flowStatus(f["id"]) for f in result["flows"]}
             chats = self.data.get("chiefChats", {})
-            return dict(result, account=self.account, claude=self.claude_account, ops=self.opsState(),
+            return dict(result, version=VERSION, account=self.account, claude=self.claude_account, ops=self.opsState(),
                         flowStatus=statuses, decisions=self.decisions(statuses), chief=self.chiefId(),
                         chiefTask=chats.get(result["project"]), projects=self.projectList())
 
@@ -265,7 +268,8 @@ class Studio(Team, Publishing, Operations, Overview):
                     base = previous["base"]
             task = dict(id=key, parents=([parent] if parent else [])+[p["id"] for p in others], agent=agent, flow=flow, step=step, engine=engine, parent=parent, title=title, project=str(source), folder=str(folder), base=base,
                         head=head, branch=branch, status="starting", thread="", requests=[], activity="",
-                        messages=[], created=time.time(), revision=0, chat=chat)
+                        messages=[], created=time.time(), revision=0, chat=chat,
+                        model=(self.data["agents"].get(agent) or {}).get("model", "") if agent else "")
             self.data["tasks"][key] = task
             if agent and self.data["agents"][agent].get("reviewer") and not chat:
                 task["sources"] = [[p["id"], p["revision"]] for p in ([previous] if previous else []) + list(others)]

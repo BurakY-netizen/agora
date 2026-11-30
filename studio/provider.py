@@ -7,6 +7,7 @@ import subprocess
 import threading
 
 from workspace import StudioError
+from version import VERSION
 
 
 def executable():
@@ -162,7 +163,7 @@ class Session:
                 for line in self.process.stderr:
                     self.errors.append(line.strip()[:900])
             threading.Thread(target=drain, daemon=True).start()
-            self.call("initialize", {"clientInfo": {"name": "agora", "title": "Agora", "version": "0.4.0"}})
+            self.call("initialize", {"clientInfo": {"name": "agora", "title": "Agora", "version": VERSION}})
             for line in self.process.stdout:
                 self.receive(json.loads(line))
                 if self.terminal:
@@ -203,6 +204,8 @@ class Session:
                 opts = {"cwd": self.task["folder"], "modelProvider": "openai",
                         "sandbox": "workspace-write", "approvalPolicy": "on-request",
                         "approvalsReviewer": "user"}
+                if self.task.get("model"):
+                    opts["model"] = self.task["model"]
                 if self.task.get("thread"):
                     self.call("thread/resume", dict(opts, threadId=self.task["thread"]))
                 else:

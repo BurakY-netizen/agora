@@ -61,11 +61,15 @@ class OpsTest(unittest.TestCase):
         return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
 
     def test_import_team_prompt_memory_and_handover(self):
+        os.environ["FAKE_STATUS"] = "Kısmen"
+        self.addCleanup(os.environ.pop, "FAKE_STATUS", None)
         keys = self.studio.importTeam()
         self.assertEqual(sorted(keys), ["team-kontrolcu", "team-marketing"])
         agents = self.studio.data["agents"]
         self.assertTrue(agents["team-kontrolcu"]["reviewer"])
         self.assertEqual(agents["team-kontrolcu"]["engine"], "claude")
+        self.assertEqual(agents["team-kontrolcu"]["model"], "sonnet")
+        self.assertEqual(agents["team-marketing"]["model"], "")
         self.assertEqual(agents["team-marketing"]["memoryPath"], ".claude/agent-memory/marketing/MEMORY.md")
         key = self.studio.create("Instagram metni yaz", "codex", agent="team-marketing")
         wait(self.studio, [key])
@@ -215,6 +219,48 @@ class OverviewTest(unittest.TestCase):
     setUp = OpsTest.setUp
     tearDown = OpsTest.tearDown
     prompts = OpsTest.prompts
+
+    def test_partial_delivery_waits_for_owner(self):
+        os.environ["FAKE_STATUS"] = "Kısmen"
+        self.addCleanup(os.environ.pop, "FAKE_STATUS", None)
+        self.studio.importTeam()
+        flow = self.studio.plan("Kısmi", [dict(title="Yaz", agent="team-marketing"),
+                                          dict(title="Kontrol", agent="team-kontrolcu", deps=[0])])
+        self.studio.flowAuto(flow, True)
+        end = time.time() + 20
+        while time.time() < end and self.studio.flowStatus(flow)[0]["state"] != "partial":
+            time.sleep(0.1)
+        time.sleep(0.5)
+        st = self.studio.flowStatus(flow)
+        self.assertEqual([s["state"] for s in st], ["partial", "waiting"])
+        decision = [d for d in self.studio.decisions({flow: st}) if d["kind"] == "partial"]
+        self.assertEqual(len(decision), 1)
+        self.assertEqual(decision[0]["detail"], "başlık?")
+        self.studio.acceptPartial(st[0]["task"])
+        end = time.time() + 20
+        while time.time() < end and self.studio.flowStatus(flow)[1]["state"] != "done":
+            time.sleep(0.1)
+        self.assertEqual([s["state"] for s in self.studio.flowStatus(flow)], ["done", "done"])
+
+    def test_library_and_model_per_agent(self):
+        names = [t["id"] for t in self.studio.library()]
+        for wanted in ("office-hours", "plan-review", "code-review", "security", "qa", "release", "retro"):
+            self.assertIn(wanted, names)
+        key = self.studio.hire("qa")
+        agent = self.studio.data["agents"][key]
+        self.assertEqual((agent["engine"], agent["model"], agent["reviewer"]), ("claude", "sonnet", True))
+        self.assertIn("Playwright", agent["instructions"])
+        with self.assertRaises(StudioError):
+            self.studio.profile("X", "r", "d", engine="claude", model="opus; rm -rf /")
+        task = self.studio.create("Siteyi dene", "claude", agent=key)
+        wait(self.studio, [task])
+        self.assertEqual(self.studio.data["tasks"][task]["model"], "sonnet")
+        argv = self.prompts()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
+        self.studio.profile(agent["name"], agent["role"], agent["duty"], engine="claude", key=key, model="")
+        task = self.studio.create("Bir daha dene", "claude", agent=key)
+        wait(self.studio, [task])
+        self.assertNotIn("--model", self.prompts()[-1]["argv"])
 
     def test_auto_flow_runs_until_approval(self):
         self.studio.importTeam()

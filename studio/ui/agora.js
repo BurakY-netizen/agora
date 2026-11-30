@@ -57,6 +57,8 @@ const agent=id=>state.agents?.[id];
 function av(a,size=""){const s=el("span","av "+size);if(!a){s.classList.add("gate");return s}const i=a.avatar||0;s.style.backgroundPosition=(i%6)*20+"% "+Math.floor(i/6)*50+"%";s.title=a.name;return s}
 function gateAv(size,txt){const s=el("span","av gate "+size,txt);return s}
 const engineName=e=>e==="claude"?"Claude":"Codex";
+const MODEL_NAME={opus:"Opus",sonnet:"Sonnet",haiku:"Haiku"};
+const engineModel=a=>engineName(a.engine)+(a.model?" · "+(MODEL_NAME[a.model]||a.model):"");
 const DEPTS=[["coordination",["Yönetim","Leadership"]],["research",["Araştırma ve strateji","Research and strategy"]],["growth",["Pazarlama ve içerik","Marketing and content"]],["design",["Ürün ve tasarım","Product and design"]],["engineering",["Geliştirme","Engineering"]],["quality",["Kontrol","Review"]],["unassigned",["Diğer","Other"]]];
 function deptOf(a){
   if(a.department)return a.department;
@@ -68,7 +70,7 @@ function deptOf(a){
 const LABEL={running:["Çalışıyor","Working"],starting:["Başlıyor","Starting"],applying:["Projeye alınıyor","Applying"],queued:["Sırada","Queued"],needsYou:["Seni bekliyor","Needs you"],waiting:["Önceki adımı bekliyor","Waiting"],
   done:["Bitti","Done"],ready:["Başlayabilir","Ready"],applied:["Projeye alındı","Applied"],rejected:["Kontrolden geçmedi","Failed review"],problem:["Sorun var","Problem"],failed:["Sorun var","Problem"],
   interrupted:["Yarıda kaldı","Interrupted"],stopped:["Durduruldu","Stopped"],stale:["Yeniden kontrol gerek","Needs recheck"],blocked:["Kontrol bekliyor","Blocked by review"],
-  approve:["Onayını bekliyor","Awaiting approval"],approved:["Onaylandı","Approved"],delivered:["Buffer'da taslak","Buffer draft"]};
+  partial:["Kısmen teslim","Partial"],approve:["Onayını bekliyor","Awaiting approval"],approved:["Onaylandı","Approved"],delivered:["Buffer'da taslak","Buffer draft"]};
 const lab=s=>(LABEL[s]||[s,s])[state.lang==="en"?1:0];
 function taskState(x){if(!x)return "waiting";if(x.status==="waiting")return "needsYou";if(["starting","running","applying"].includes(x.status))return "running";if(x.status==="ready")return "done";if(["failed","interrupted"].includes(x.status))return "problem";return x.status}
 function st(s,text){const n=el("span","st "+s);n.append(el("i"));if(text!=="")n.append(document.createTextNode(text===undefined?lab(s):text));return n}
@@ -77,7 +79,7 @@ const workTasks=()=>state.tasks.filter(x=>!x.chat);
 /* ---------- words for people ---------- */
 const NEEDS_LABEL={waiting:["Bekliyor","Waiting"],ready:["Başlamaya hazır","Ready to start"],running:["Çalışıyor","Working"],queued:["Sırada","Queued"],needsYou:["Senden izin bekliyor","Needs your OK"],
   done:["Bitti","Done"],approved:["Onaylandı","Approved"],delivered:["Buffer'a eklendi","Added to Buffer"],approve:["Onayını bekliyor","Needs your approval"],rejected:["Kontrolden geçmedi","Failed review"],
-  blocked:["Kontrol bekliyor","Waiting on review"],stale:["Yeniden kontrol edilecek","Will be rechecked"],problem:["Durdu","Stopped"]};
+  blocked:["Kontrol bekliyor","Waiting on review"],stale:["Yeniden kontrol edilecek","Will be rechecked"],problem:["Durdu","Stopped"],partial:["Kısmen teslim, kararını bekliyor","Partial, needs your call"]};
 const say=s=>(NEEDS_LABEL[s]||LABEL[s]||[s,s])[state.lang==="en"?1:0];
 const who=id=>agent(id)?.name||T("Biri","Someone");
 function stepWho(f,j){const s=f.stages[j];return s.kind==="approval"?T("senin onayın","your approval"):who(s.agent)}
@@ -92,6 +94,7 @@ function stepReason(f,i,info){
     case "running":return x?.activity?T("Çalışıyor: ","Working: ")+x.activity:T("Çalışıyor.","Working.");
     case "needsYou":return T("Devam etmek için senden izin istiyor.","Needs your OK to continue.");
     case "done":return x?.handover?.status==="partial"?T("Bitti, ama kısmen tamamladığını söylüyor.","Done, but says it is partial."):x?.handover?.status==="blocked"?T("Bitti, ama takıldığını söylüyor.","Done, but says it got stuck."):T("Bitti. Çıktısı hazır.","Done. Output is ready.");
+    case "partial":{const q=(x?.handover?.questions||"").trim();return (x?.handover?.status==="blocked"?T("Takıldığını söylüyor. ","Says it got stuck. "):T("Bir kısmını bitirdiğini söylüyor. ","Says only part is done. "))+(q&&!/^(yok|none|-)\.?$/i.test(q)?T("Eksik: ","Missing: ")+q+" ":"")+T("Eksikle devam edersen ona bağlı adımlar başlar.","If you continue as is, the steps after it start.")}
     case "approve":return T("Önceki adımlar bitti. Devam etmesi için onayın gerekiyor.","Earlier steps are done. Needs your approval.");
     case "approved":return T("Onayladın.","You approved it.");
     case "delivered":return T("Buffer'a taslak olarak eklendi.","Added to Buffer as a draft.");
@@ -132,7 +135,7 @@ function shell(){
   const help=$("helpBtn");help.textContent=T("Agora nasıl çalışır?","How Agora works");help.onclick=showHelp;
   const set=$("settingsBtn");set.textContent=T("Ayarlar","Settings");set.classList.toggle("on",page==="settings");set.onclick=()=>go("settings");
   const acc=(name,s)=>st(s==="connected"?"done":"problem",name+" "+(s==="connected"?T("bağlı","connected"):T("bağlı değil","not connected")));
-  $("foot").replaceChildren(acc("ChatGPT",state.account),acc("Claude",state.claude));
+  $("foot").replaceChildren(acc("ChatGPT",state.account),acc("Claude",state.claude),el("span","faint","Agora "+(state.version||"")));
 }
 function go(p){page=p;store.set("agoraPage",p);sig="";render();window.scrollTo(0,0)}
 
@@ -308,6 +311,7 @@ function decisionCard(d){
   if(d.kind==="rejected"){const last=[...(x?.messages||[])].reverse().find(m=>m.role==="agent");const notes=readable(stripHandover(last?.text||"")).split("\n").filter(Boolean).slice(-3).join(" ");
     const owners=(d.sources||[]).map(k=>who(state.tasks.find(t=>t.id===k)?.agent)).join(", ");
     return dcard("bad",av(a),T("Kontrol","Review")+" · "+where,who(d.agent)+T(", "," did not pass ")+(owners||T("önceki adımın","the earlier"))+T(" işini geçirmedi"," work"),notes,[button(T("Düzeltmeye gönder","Send back for fixes"),()=>sendBack(d),"primary"),button(T("Notları oku","Read notes"),open,"ghost")])}
+  if(d.kind==="partial")return dcard("you",av(a),T("Kısmi teslim","Partial delivery")+" · "+where,who(d.agent)+(d.stuck?T(" takıldığını söylüyor"," says it got stuck"):T(" işin bir kısmını bitirdi"," finished only part of the work")),(d.detail&&!/^(yok|none|-)\.?$/i.test(d.detail.trim())?T("Eksik: ","Missing: ")+d.detail+" · ":"")+d.title,[...partialButtons(d.task),button(T("Çıktıyı gör","See output"),()=>{drawerTab="result";open()},"ghost")]);
   if(d.kind==="question")return dcard("you",av(a),T("Soru","Question")+" · "+where,who(d.agent)+T(" bir soru sordu"," asked a question"),d.detail,[button(T("Yanıtla","Reply"),()=>{drawerTab="chat";open()},"primary"),button(T("Gerek yok","Dismiss"),async()=>{await api("answered",{key:d.task});await sync(true)},"ghost")]);
   if(d.kind==="problem"){const why=x?.status==="stopped"?T("Durduruldu.","It was stopped."):x?.status==="interrupted"?T("Agora kapanınca yarıda kaldı.","Interrupted when Agora closed."):T("Bir hata oldu.","An error occurred.");
     return dcard("bad",av(a),T("Durdu","Stopped")+" · "+where,who(d.agent)+T(" işini bitiremedi"," could not finish"),d.title+" · "+why,[button(T("Yeniden başlat","Restart"),async()=>{await api("message",{key:d.task,text:T("Kaldığın yerden devam et.","Continue where you left off.")});await sync(true)},"primary"),button(T("Aç","Open"),open,"ghost")])}
@@ -315,6 +319,8 @@ function decisionCard(d){
   if(d.kind==="recheck")return dcard("you",av(a),T("Kontrol","Review")+" · "+where,who(d.agent)+T(" yeniden kontrol etmeli"," should check again"),d.title,[button(T("Yeniden kontrol ettir","Ask for a new check"),async()=>{await api("recheck",{flow:d.flow,index:d.step});await sync(true)},"primary")]);
   return dcard("calm",av(a),d.kind,d.title,"",[]);
 }
+function partialButtons(key){return [button(T("Tamamlamasını iste","Ask to finish"),async()=>{await api("message",{key,text:T("Eksik kalan kısmı tamamla. Bitince Teslim bölümünde Durum: Tamam yaz.","Finish the missing part. When done, write Durum: Tamam in the handover.")});notice(T("İstendi. Bitince yeniden görürsün.","Asked. You will see it again when done."));await sync(true)},"primary"),
+  button(T("Eksikle devam et","Continue as is"),async()=>{await api("acceptPartial",{key});notice(T("Kabul edildi. Sonraki adımlar başlayabilir.","Accepted. The next steps can start."));await sync(true)})]}
 async function sendBack(d){
   const x=state.tasks.find(t=>t.id===d.task);const last=[...(x?.messages||[])].reverse().find(m=>m.role==="agent");
   const notes=T("Kontrolcünün notları:\n","Reviewer notes:\n")+(last?.text||"")+T("\n\nBu notlara göre işini düzelt.","\n\nFix your work based on these notes.");
@@ -377,7 +383,7 @@ async function confirmApply(x){
 function personDrawer(id){
   const a=agent(id),d=$("drawer");if(!a){drawer=null;return}
   const hd=el("div","drawerHead"),info=el("div");info.append(el("h2","",a.name),el("small","muted",a.role||""));hd.append(av(a,"l"),info,button("×",closeDrawer,"ghost"));
-  const body=el("div","drawerBody"),chips=el("div","row");chips.append(el("span","chip",engineName(a.engine)));if(a.reviewer)chips.append(el("span","chip accent",T("Kontrolcü","Reviewer")));if(state.chief===id)chips.append(el("span","chip accent",T("Yönetici","Lead")));body.append(chips);
+  const body=el("div","drawerBody"),chips=el("div","row");chips.append(el("span","chip",engineModel(a)));if(a.reviewer)chips.append(el("span","chip accent",T("Kontrolcü","Reviewer")));if(state.chief===id)chips.append(el("span","chip accent",T("Yönetici","Lead")));body.append(chips);
   const text=a.duty||a.description;if(text)body.append(el("p","",text));
   if(a.reviewer)body.append(el("p","muted",T("Kontrolcü: geçirmediği iş bir sonraki adıma geçmez.","Reviewer: work it does not pass cannot move on.")));
   const mine=state.tasks.filter(x=>!x.chat&&x.agent===id).slice(0,8);
@@ -455,7 +461,7 @@ function flowPage(f){
   }
   out.push(list);return out;
 }
-const ICON={done:"✓",approved:"✓",delivered:"✓",running:"…",queued:"…",needsYou:"!",approve:"!",rejected:"×",problem:"×",blocked:"×",stale:"↻",ready:"▶",waiting:""};
+const ICON={partial:"!",done:"✓",approved:"✓",delivered:"✓",running:"…",queued:"…",needsYou:"!",approve:"!",rejected:"×",problem:"×",blocked:"×",stale:"↻",ready:"▶",waiting:""};
 function stepRow(f,i,info){
   const step=f.stages[i],a=agent(step.agent),gate=step.kind==="approval",r=el("div","tstep "+info.state);
   const icon=el("span","ticon "+info.state,ICON[info.state]||"");
@@ -467,8 +473,9 @@ function stepRow(f,i,info){
   if(info.state==="approve")act.append(button(step.action==="buffer"?T("Gönderiyi hazırla","Prepare post"):T("İncele ve onayla","Review and approve"),()=>step.action==="buffer"?bufferForm(f.id,i):approveFlow(f.id,i),"primary"));
   else if(info.state==="ready"&&!f.auto)act.append(button(T("Başlat","Start"),async()=>{await api("advance",{flow:f.id,index:i});await sync(true)},"primary"));
   else if(info.state==="needsYou")act.append(button(T("İzni gör","See request"),()=>openDrawer(info.task),"primary"));
+  else if(info.state==="partial")act.append(...partialButtons(info.task));
   else if(info.state==="problem")act.append(button(T("Yeniden başlat","Restart"),async()=>{await api("message",{key:info.task,text:T("Kaldığın yerden devam et.","Continue where you left off.")});await sync(true)},"primary"));
-  if(x&&["done","rejected","stale"].includes(info.state))act.append(button(info.state==="rejected"?T("Notları oku","Read notes"):T("Çıktıyı gör","See output"),()=>{drawerTab="result";openDrawer(x.id)},"ghost"));
+  if(x&&["done","rejected","stale","partial"].includes(info.state))act.append(button(info.state==="rejected"?T("Notları oku","Read notes"):T("Çıktıyı gör","See output"),()=>{drawerTab="result";openDrawer(x.id)},"ghost"));
   else if(x&&["running","queued"].includes(info.state))act.append(button(T("Aç","Open"),()=>openDrawer(x.id),"ghost"));
   r.append(icon,mid,act);return r;
 }
@@ -564,12 +571,13 @@ function teamPage(){
   const people=roster();
   const out=[head(T("Ekip","Team"),people.length+" "+T("kişi","people")+(state.chief?" · "+T("yönetici: ","lead: ")+(agent(state.chief)?.name||""):""),
     button(T("Klasörden aktar","Import from folder"),async()=>{const k=await api("importTeam",{});notice(k.length+T(" ajan aktarıldı."," agents imported."));await sync(true)},"ghost"),
+    button(T("Ajan kütüphanesi","Agent library"),()=>libraryModal(),"ghost"),
     button(T("+ Ajan ekle","+ Add agent"),()=>editAgent(null),"primary"))];
   if(!people.length){out.push(el("p","empty",T("Ekip boş. Ajan ekle ya da Süreçler'den hazır şablonu kur.","The team is empty. Add an agent or use a template in Workflows.")));return out}
   for(const [id,[tr,en]] of DEPTS){
     const members=people.filter(a=>deptOf(a)===id);if(!members.length)continue;
     const d=el("section","dept");d.append(el("h2","",state.lang==="en"?en:tr));const g=el("div","people");
-    for(const a of members){const b=el("button","person");b.type="button";const m=el("span");m.append(el("strong","",a.name),el("small","",a.role||""));const r=el("div","row");r.append(el("span","chip",engineName(a.engine)));if(a.reviewer)r.append(el("span","chip accent",T("Kontrolcü","Reviewer")));if(state.chief===a.id)r.append(el("span","chip accent",T("Yönetici","Lead")));
+    for(const a of members){const b=el("button","person");b.type="button";const m=el("span");m.append(el("strong","",a.name),el("small","",a.role||""));const r=el("div","row");r.append(el("span","chip",engineModel(a)));if(a.reviewer)r.append(el("span","chip accent",T("Kontrolcü","Reviewer")));if(state.chief===a.id)r.append(el("span","chip accent",T("Yönetici","Lead")));
       const busyN=workTasks().filter(x=>x.agent===a.id&&busy(x.status)).length;if(busyN)r.append(st("running",T("çalışıyor","working")));m.append(r);b.append(av(a,"l"),m);b.onclick=()=>openDrawer("agent:"+a.id);g.append(b)}
     d.append(g);out.push(d);
   }
@@ -578,18 +586,40 @@ function teamPage(){
 function editAgent(a){
   let avatar=a?.avatar??Math.floor(Math.random()*18);
   const name=input(a?.name||""),role=input(a?.role||"",T("Örn. Dil editörü","E.g. Editor")),duty=input(a?.duty||"",T("Ne yapar? Bir iki cümle.","What does it do?"),true);
-  const eng=select([["claude","Claude"],["codex","Codex"]],a?.engine||"claude"),dept=select(DEPTS.map(([id,[tr,en]])=>[id,state.lang==="en"?en:tr]),a?deptOf(a):"unassigned");
+  const eng=select([["claude","Claude"],["codex","Codex"]],a?.engine||"claude"),model=modelPicker(a?.engine||"claude",a?.model||""),dept=select(DEPTS.map(([id,[tr,en]])=>[id,state.lang==="en"?en:tr]),a?deptOf(a):"unassigned");
   const rev=el("input");rev.type="checkbox";rev.checked=!!a?.reviewer;const revL=el("label","toggle");revL.append(rev,document.createTextNode(T("Kontrolcü: sadece kontrol eder, GEÇTİ ya da KALDI der","Reviewer: only checks, passes or fails")));
   const lead=el("input");lead.type="checkbox";lead.checked=!!a&&state.chief===a.id;const leadL=el("label","toggle");leadL.append(lead,document.createTextNode(T("Yöneticim bu olsun (Bugün sayfasında konuştuğun kişi)","Make this my lead")));
   const ins=input(a?.instructions||"",T("İstersen uzun talimat: üslup, kurallar, örnekler","Optional long instructions"),true);ins.rows=5;const insBox=el("details");insBox.append(el("summary","",T("Ayrıntılı talimat (isteğe bağlı)","Detailed instructions (optional)")),ins);if(a?.instructions)insBox.open=true;
+  eng.onchange=()=>model.set(eng.value,"");
   const face=el("div","avPick"),pic=()=>{const s=av({avatar,name:""},"xl");return s};let cur=pic();
   const shift=n=>{avatar=(avatar+n+18)%18;const nn=pic();cur.replaceWith(nn);cur=nn};face.append(button("‹",()=>shift(-1),"ghost"),cur,button("›",()=>shift(1),"ghost"));
   const tpl=el("div","templates");if(!a)for(const [r,d,e,rv,dp] of ROLE_TEMPLATES)tpl.append(button(r,()=>{role.value=r;duty.value=d;eng.value=e;rev.checked=rv;dept.value=dp;if(!name.value)name.focus()},"ghost"));
-  modal(a?T("Ajanı düzenle","Edit agent"):T("Ajan ekle","Add agent"),[...(a?[]:[el("p","hint",T("Hazır rollerden birini seç ya da kendin yaz:","Pick a ready role or write your own:")),tpl]),face,field(T("Adı","Name"),name),field(T("Rolü","Role"),role),field(T("Ne yapar","What it does"),duty),field(T("Araç","Tool"),eng,T("Yazı, strateji ve kontrol için Claude. Kod, araştırma ve tablolar için Codex.","Claude for writing, strategy and review. Codex for code, research and sheets.")),field(T("Birim","Group"),dept),revL,leadL,insBox],
+  modal(a?T("Ajanı düzenle","Edit agent"):T("Ajan ekle","Add agent"),[...(a?[]:[el("p","hint",T("Hazır rollerden birini seç ya da kendin yaz:","Pick a ready role or write your own:")),tpl]),face,field(T("Adı","Name"),name),field(T("Rolü","Role"),role),field(T("Ne yapar","What it does"),duty),field(T("Araç","Tool"),eng,T("Yazı, strateji ve kontrol için Claude. Kod, araştırma ve tablolar için Codex.","Claude for writing, strategy and review. Codex for code, research and sheets.")),field(T("Model","Model"),model.box,model.hint),field(T("Birim","Group"),dept),revL,leadL,insBox],
     [button(T("Vazgeç","Cancel"),close),button(T("Kaydet","Save"),async()=>{
-      const id=await api("profile",{key:a?.id||null,name:name.value,role:role.value,duty:duty.value,description:a?.description||"",engine:eng.value,department:dept.value,avatar,instructions:ins.value,reviewer:rev.checked});
+      const id=await api("profile",{key:a?.id||null,name:name.value,role:role.value,duty:duty.value,description:a?.description||"",engine:eng.value,model:model.value(),department:dept.value,avatar,instructions:ins.value,reviewer:rev.checked});
       const k=id||a?.id;if(lead.checked&&k)await api("operations",{chief:k});close();await sync(true);
     },"primary")]);
+}
+
+/* model choice per agent: Claude has fixed aliases, Codex takes any model name the account offers */
+function modelPicker(engine,value){
+  const box=el("div","modelPick");let sel,txt,cur=engine;
+  const hint=T("Varsayılan: hesabının o anki modeli. Zor işlerde güçlü, rutin işlerde hızlı ve ucuz model seç.","Default: your account's current model. Strong for hard work, fast and cheap for routine work.");
+  function draw(e,v){cur=e;box.replaceChildren();
+    if(e==="claude"){sel=select([["",T("Varsayılan","Default")],["opus",T("Opus · en güçlü, yavaş","Opus · strongest, slower")],["sonnet",T("Sonnet · dengeli","Sonnet · balanced")],["haiku",T("Haiku · hızlı, rutin işler","Haiku · fast, routine")]],["","opus","sonnet","haiku"].includes(v)?v:"");box.append(sel);txt=null}
+    else{txt=input(v,T("Boş bırak ya da model adını yaz","Leave empty or type a model name"));box.append(txt);sel=null}}
+  draw(engine,value);
+  return {box,hint,set:(e,v)=>draw(e,v),value:()=>(sel?sel.value:txt.value).trim()};
+}
+async function libraryModal(){
+  const items=await api("library");const have=new Set(roster().map(a=>a.name));
+  const list=el("div","libGrid");
+  for(const t of items){const c=el("article","card libItem");const top=el("div","row");top.append(el("strong","",t.name),el("span","chip",engineName(t.engine)+(t.model?" · "+(MODEL_NAME[t.model]||t.model):"")));if(t.reviewer)top.append(el("span","chip accent",T("Kontrolcü","Reviewer")));
+    c.append(top,el("div","muted",t.role),el("p","",t.duty),el("div","faint",T("Kaynak: ","Source: ")+t.source));
+    const r=el("div","row");const added=have.has(t.name);
+    r.append(button(added?T("Ekipte var","In the team"):T("Ekibe ekle","Add to team"),async()=>{await api("hire",{template:t.id});notice(t.name+T(" ekibe eklendi."," joined the team."));close();await sync(true)},added?"ghost":"primary"));
+    if(added)r.lastChild.disabled=true;c.append(r);list.append(c)}
+  modal(T("Ajan kütüphanesi","Agent library"),[el("p","hint",T("Hazır uzmanlar. Ekledikten sonra adını, modelini ve talimatını Ekip sayfasından değiştirebilirsin.","Ready specialists. After adding you can change name, model and instructions on the Team page.")),list],[button(T("Kapat","Close"),close)],true);
 }
 
 /* ---------- settings ---------- */

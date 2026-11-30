@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 from workspace import StudioError
+from team import unaccepted_partial
 
 DEFAULT_RULES = (
     "Ofis kuralları:\n"
@@ -238,6 +239,7 @@ class Operations:
                              role=short, role_en=short, duty=role, duty_en=role,
                              description=existing.get("description", ""), description_en=existing.get("description_en", ""),
                              engine=existing.get("engine", "claude" if model in ("opus", "sonnet", "haiku") else "codex"),
+                             model=existing.get("model", model if model in ("opus", "sonnet", "haiku") else ""),
                              instructions=body, source=str(file.relative_to(root)), project=project,
                              memoryPath=memory if (root / memory).is_file() else "",
                              reviewer=existing.get("reviewer", slug in ("kontrolcu", "kontrolcü", "reviewer")),
@@ -431,6 +433,8 @@ class Overview:
                 s = t["status"]
                 item["state"] = ("running" if s in BUSY else "needsYou" if s == "waiting" else "queued" if s == "queued"
                                  else "done" if s in ("ready", "applied") else "rejected" if s == "rejected" else "problem")
+                if item["state"] == "done" and unaccepted_partial(t):
+                    item["state"] = "partial"
                 if item["state"] in ("done", "rejected") and t.get("sources") is not None and any(
                         k in self.data["tasks"] and self.data["tasks"][k]["revision"] != rev for k, rev in t["sources"]):
                     item["state"] = "stale"
@@ -456,6 +460,9 @@ class Overview:
                                 sources=[k for k, _ in t.get("sources") or []]))
             elif t["status"] in ("failed", "interrupted") or (t["status"] == "stopped" and t.get("flow")):
                 out.append(dict(kind="problem", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow")))
+            elif t["status"] == "ready" and t.get("flow") and unaccepted_partial(t):
+                out.append(dict(kind="partial", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow"),
+                                detail=(t.get("handover") or {}).get("questions", ""), stuck=t["handover"]["status"] == "blocked"))
             elif t["status"] == "ready" and not t.get("flow"):
                 out.append(dict(kind="review", task=t["id"], agent=t.get("agent"), title=t["title"]))
             q = (t.get("handover") or {}).get("questions", "").strip()
@@ -472,9 +479,18 @@ class Overview:
                     out.append(dict(kind="start", flow=key, step=i, agent=step["agent"], title=step["title"], detail=plan["title"]))
                 elif item["state"] == "stale" and not plan.get("auto"):
                     out.append(dict(kind="recheck", flow=key, step=i, task=item["task"], agent=step["agent"], title=step["title"], detail=plan["title"]))
-        order = ["permission", "approve", "buffer", "rejected", "question", "problem", "review", "recheck", "start"]
+        order = ["permission", "approve", "buffer", "rejected", "partial", "question", "problem", "review", "recheck", "start"]
         out.sort(key=lambda d: order.index(d["kind"]))
         return out
+
+    def acceptPartial(self, key):
+        with self.lock:
+            task = self.data["tasks"].get(key)
+            if not task:
+                raise StudioError("missing")
+            task["accepted"] = task.get("revision")
+            self.save()
+        self._autoflow()
 
     def answered(self, key):
         with self.lock:
@@ -510,18 +526,23 @@ class Overview:
             for key, plan in list(self.data["flows"].items()):
                 if not plan.get("auto") or not Path(plan["project"]).is_dir():
                     continue
-                if plan["project"] != self.data["project"]:
-                    continue
-                for i, item in enumerate(self.flowStatus(key)):
-                    try:
-                        if item["state"] == "rejected":
-                            self._send_back(item["task"])
-                        elif item["state"] == "ready":
-                            self.advance(key, i)
-                        elif item["state"] == "stale":
-                            self.recheck(key, i)
-                    except StudioError:
-                        pass
+                # Auto flows keep running when the owner looks at another project.
+                shown = self._shown_project = self.data["project"]
+                self.data["project"] = plan["project"]
+                try:
+                    for i, item in enumerate(self.flowStatus(key)):
+                        try:
+                            if item["state"] == "rejected":
+                                self._send_back(item["task"])
+                            elif item["state"] == "ready":
+                                self.advance(key, i)
+                            elif item["state"] == "stale":
+                                self.recheck(key, i)
+                        except StudioError:
+                            pass
+                finally:
+                    self.data["project"] = shown
+                    self._shown_project = None
 
     FIX_ROUNDS = 2
 

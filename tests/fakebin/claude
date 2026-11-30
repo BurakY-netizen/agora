@@ -14,7 +14,7 @@ for line in sys.stdin:
     with open("claude-output.md", "w") as f:
         f.write("çıktı\n")
     with open(os.environ.get("FAKE_LOG", "/dev/null"), "a") as log:
-        log.write(json.dumps({"engine": "claude", "prompt": prompt}) + "\n")
+        log.write(json.dumps({"engine": "claude", "prompt": prompt, "argv": sys.argv[1:]}) + "\n")
     if "ekip yöneticisisin" in prompt:
         import re as _re
         ids = list(dict.fromkeys(_re.findall(r"\* ((?:marketing|team)-[a-z0-9-]+) ·", prompt)))

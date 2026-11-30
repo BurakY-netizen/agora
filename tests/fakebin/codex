@@ -18,7 +18,7 @@ for line in sys.stdin:
         send({"method": "turn/started", "params": {"turn": {"id": "u1"}}})
         time.sleep(float(os.environ.get("FAKE_DELAY", "0.3")))
         with open("codex-output.md", "a") as f: f.write("taslak\n")
-        text = "Taslak hazır.\n\n## Teslim\nDurum: Kısmen\nDosyalar: codex-output.md\nNasıl kontrol ettim: okudum\nAçık sorular: başlık?\nÖğrendiklerim: -"
+        text = "Taslak hazır.\n\n## Teslim\nDurum: " + os.environ.get("FAKE_STATUS", "Tamam") + "\nDosyalar: codex-output.md\nNasıl kontrol ettim: okudum\nAçık sorular: başlık?\nÖğrendiklerim: -"
         send({"method": "item/completed", "params": {"item": {"type": "agentMessage", "text": text}}})
         send({"method": "thread/tokenUsage/updated", "params": {"threadId": "t1", "tokenUsage": {"total": {"inputTokens": 200, "outputTokens": 80}}}})
         send({"method": "turn/completed", "params": {"turn": {"id": "u1", "status": "completed"}}})
