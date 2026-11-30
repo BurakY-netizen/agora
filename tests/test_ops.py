@@ -242,6 +242,31 @@ class OverviewTest(unittest.TestCase):
             time.sleep(0.1)
         self.assertEqual([s["state"] for s in self.studio.flowStatus(flow)], ["done", "done"])
 
+    def test_expected_files_and_deliverables(self):
+        self.studio.importTeam()
+        flow = self.studio.plan("Video", [dict(title="Video yap", agent="team-marketing", expects="*.mp4, codex-output.md"),
+                                          dict(title="Kontrol", agent="team-kontrolcu", deps=[0])])
+        self.assertEqual(self.studio.data["flows"][flow]["stages"][0]["expects"], "*.mp4, codex-output.md")
+        self.studio.flowAuto(flow, True)
+        end = time.time() + 20
+        while time.time() < end and self.studio.flowStatus(flow)[0]["state"] != "partial":
+            time.sleep(0.1)
+        st = self.studio.flowStatus(flow)
+        self.assertEqual([s["state"] for s in st], ["partial", "waiting"])
+        task = self.studio.data["tasks"][st[0]["task"]]
+        self.assertEqual(task["missing"], ["*.mp4"])
+        kinds = [d for d in self.studio.decisions({flow: st}) if d["kind"] == "partial"]
+        self.assertEqual(kinds[0]["missing"], ["*.mp4"])
+        files = self.studio.deliverables(task["id"])
+        self.assertEqual([(f["path"], f["kind"]) for f in files], [("codex-output.md", "text")])
+        self.assertIn("taslak", files[0]["excerpt"])
+        self.assertIsNone(self.studio.media_file(task["id"], "codex-output.md"))
+        self.assertIsNone(self.studio.media_file(task["id"], "../../etc/passwd"))
+        (Path(task["folder"]) / "kapak.png").write_bytes(b"\x89PNG")
+        self.assertIsNotNone(self.studio.media_file(task["id"], "kapak.png"))
+        self.studio.settings(theme="light")
+        self.assertEqual(self.studio.state()["theme"], "light")
+
     def test_library_and_model_per_agent(self):
         names = [t["id"] for t in self.studio.library()]
         for wanted in ("office-hours", "plan-review", "code-review", "security", "qa", "release", "retro"):

@@ -1,4 +1,5 @@
 import copy
+import fnmatch
 import hashlib
 import json
 import os
@@ -192,8 +193,10 @@ class Studio(Team, Publishing, Operations, Overview, Library):
                 raise StudioError("pickProject")
             return marketing.install_company(self)
 
-    def settings(self, lang=None, reduce=None):
+    def settings(self, lang=None, reduce=None, theme=None):
         with self.lock:
+            if theme in ("dark", "light", "system"):
+                self.data["theme"] = theme
             if lang in ("tr", "en"):
                 self.data["lang"] = lang
             if isinstance(reduce, bool):
@@ -306,6 +309,7 @@ class Studio(Team, Publishing, Operations, Overview, Library):
                 final = next((m["text"] for m in reversed(task["messages"]) if m["role"] == "agent"), "")
                 if state == "ready":
                     task["handover"] = parse_handover(final)
+                    task["missing"] = self._missing_files(task)
                     if task.get("agent") and not task.get("chat") and self.data["agents"].get(task["agent"], {}).get("reviewer"):
                         task["verdict"] = parse_verdict(final) or "missing"
                         if task["verdict"] != "pass":
@@ -366,6 +370,58 @@ class Studio(Team, Publishing, Operations, Overview, Library):
         if not session:
             raise StudioError("expired")
         session.answer(request, allow is True, answers or {})
+
+    def _missing_files(self, task):
+        """Patterns the workflow step expects (for example *.mp4) that no changed file matches."""
+        plan = self.data["flows"].get(task.get("flow") or "")
+        if not plan or task.get("step") is None or task["step"] >= len(plan["stages"]):
+            return []
+        patterns = [p.strip() for p in plan["stages"][task["step"]].get("expects", "").split(",") if p.strip()]
+        if not patterns:
+            return []
+        try:
+            paths, _ = workspace.changes(task)
+        except Exception:
+            paths = []
+        names = [(p, p.rsplit("/", 1)[-1]) for p in paths]
+        return [pat for pat in patterns if not any(fnmatch.fnmatch(full, pat) or fnmatch.fnmatch(base, pat) for full, base in names)]
+
+    MEDIA = {".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".webp": "image", ".svg": "image",
+             ".mp4": "video", ".webm": "video", ".mov": "video", ".md": "text", ".txt": "text", ".html": "web"}
+
+    def deliverables(self, key):
+        """Changed files of a finished task with a short text excerpt, for the Outputs covers."""
+        task = self.find(key)
+        try:
+            paths, _ = workspace.changes(task)
+        except StudioError:
+            paths = []
+        out = []
+        for rel in paths[:40]:
+            file = Path(task["folder"]) / rel
+            if not file.is_file():
+                continue
+            kind = self.MEDIA.get(file.suffix.lower(), "other")
+            item = dict(path=rel, kind=kind, size=file.stat().st_size)
+            if kind == "text":
+                item["excerpt"] = file.read_text("utf-8", errors="replace")[:600]
+            out.append(item)
+        # Files the agent named in its handover come first: later steps also carry earlier steps' files.
+        named = ((task.get("handover") or {}).get("files") or "")
+        order = {"video": 0, "image": 1, "web": 2, "text": 3, "other": 4}
+        return sorted(out, key=lambda x: (x["path"].rsplit("/", 1)[-1] not in named, order[x["kind"]]))
+
+    def media_file(self, key, rel):
+        task = self.data["tasks"].get(key)
+        if not task:
+            return None
+        root = Path(task["folder"]).resolve()
+        file = (root / rel).resolve()
+        if root not in file.parents or not file.is_file() or self.MEDIA.get(file.suffix.lower()) not in ("image", "video"):
+            return None
+        if any(part.startswith(".") for part in file.relative_to(root).parts):
+            return None
+        return file
 
     def diff(self, key):
         task = self.find(key)

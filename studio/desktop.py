@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from studio import Studio
 from workspace import StudioError
@@ -74,6 +74,8 @@ class Application(LocalHandler):
         name = urlsplit(self.path).path
         if getattr(self.server,"remote",False) and name.startswith("/view/"):
             return self.mobile_preview(name)
+        if name == "/media" and not getattr(self.server, "remote", False):
+            return self.media()
         if name not in ("/", "/app.js", "/style.css", "/office.js", "/office.css", "/portraits.webp", "/company.js", "/phone.js", "/ops.js", "/agora.js", "/agora.css", "/words.js"):
             return self.send_error(404)
         name = "index.html" if name == "/" else name[1:]
@@ -81,6 +83,35 @@ class Application(LocalHandler):
         self.send(path.read_bytes(), mimetypes.guess_type(name)[0] + "; charset=utf-8",
                   "default-src 'self'; frame-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; "
                   "object-src 'none'; base-uri 'none'; form-action 'none'")
+
+    def media(self):
+        """An image or video a task produced, for the Outputs covers. Needs the session token."""
+        query = parse_qs(urlsplit(self.path).query)
+        if not secrets.compare_digest(query.get("t", [""])[0], self.server.token):
+            return self.send_error(403)
+        file = self.server.studio.media_file(query.get("task", [""])[0], query.get("path", [""])[0])
+        if not file:
+            return self.send_error(404)
+        data = file.read_bytes()
+        mime = mimetypes.guess_type(str(file))[0] or "application/octet-stream"
+        match = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range", ""))
+        if match and data:
+            start = int(match[1] or 0)
+            end = min(int(match[2]) if match[2] else len(data) - 1, len(data) - 1)
+            if start > end:
+                return self.send_error(416)
+            part = data[start:end + 1]
+            self.send_response(206)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, len(data)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(part)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+            self.end_headers()
+            self.wfile.write(part)
+            return
+        self.send(data, mime, "default-src 'none'; sandbox")
 
     def mobile_preview(self,name):
         parts=name.split("/",3)
@@ -126,7 +157,7 @@ class Application(LocalHandler):
                 self.send(b'{"error":"pairRequired"}',"application/json",status=401)
                 return
             allowed = {"state", "settings", "example", "pick", "create", "message", "diff",
-                       "apply", "answer", "stop", "login", "renew", "profile", "plan", "advance", "connection", "approveStage", "reviewStage", "marketing", "addMarketingTeam", "addCompany", "publicationText", "newProject", "reopen", "bufferChannels", "bufferConnect", "bufferReview", "bufferSend", "operations", "opsState", "importTeam", "agentMemory", "clearMemory", "schedule", "unschedule", "dequeue", "flowAuto", "startReady", "askChief", "newChiefChat", "answered", "reveal", "recheck", "library", "hire", "acceptPartial"}
+                       "apply", "answer", "stop", "login", "renew", "profile", "plan", "advance", "connection", "approveStage", "reviewStage", "marketing", "addMarketingTeam", "addCompany", "publicationText", "newProject", "reopen", "bufferChannels", "bufferConnect", "bufferReview", "bufferSend", "operations", "opsState", "importTeam", "agentMemory", "clearMemory", "schedule", "unschedule", "dequeue", "flowAuto", "startReady", "askChief", "newChiefChat", "answered", "reveal", "recheck", "library", "hire", "acceptPartial", "deliverables"}
             if remote and method=="pair":
                 result=self.server.pair(args.get("code"))
             elif method in ("phoneStatus","phoneStart","phoneStop","phoneCode") and not remote:

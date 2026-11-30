@@ -7,7 +7,8 @@ import workspace
 
 def unaccepted_partial(task):
     """The agent said its delivery is partial or stuck and the owner has not accepted this revision."""
-    return (task.get("handover") or {}).get("status") in ("partial", "blocked") and task.get("accepted") != task.get("revision")
+    short = (task.get("handover") or {}).get("status") in ("partial", "blocked") or bool(task.get("missing"))
+    return short and task.get("accepted") != task.get("revision")
 
 from workspace import StudioError
 
@@ -97,7 +98,13 @@ class Team:
                         or any(type(j) is not int or not 0<=j<len(stages) or j==i for j in deps)
                         or len(set(deps)) != len(deps)):
                     raise StudioError("invalidPlan")
-                steps.append(dict(title=step["title"].strip(),agent=step["agent"],deps=deps,kind=kind,action=action))
+                expects=step.get("expects") or ""
+                if not isinstance(expects,str) or len(expects)>200:
+                    raise StudioError("invalidPlan")
+                entry=dict(title=step["title"].strip(),agent=step["agent"],deps=deps,kind=kind,action=action)
+                if expects.strip() and kind=="agent":
+                    entry["expects"]=", ".join(p.strip() for p in expects.split(",") if p.strip())
+                steps.append(entry)
             if any(steps[j]["action"]=="buffer" for step in steps for j in step["deps"]):
                 raise StudioError("bufferLast")
             done = set()

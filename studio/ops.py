@@ -421,6 +421,7 @@ class Overview:
                 rec = (plan.get("deliveries") or {}).get(str(i))
                 if rec and rec.get("status") in ("draft", "scheduled"):
                     item["state"] = "delivered"
+                    item["delivery"], item["due"] = rec["status"], rec.get("due", "")
                 elif self._receipt_valid(rec):
                     item["state"] = "approved"
                 else:
@@ -462,7 +463,8 @@ class Overview:
                 out.append(dict(kind="problem", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow")))
             elif t["status"] == "ready" and t.get("flow") and unaccepted_partial(t):
                 out.append(dict(kind="partial", task=t["id"], agent=t.get("agent"), title=t["title"], flow=t.get("flow"),
-                                detail=(t.get("handover") or {}).get("questions", ""), stuck=t["handover"]["status"] == "blocked"))
+                                detail=(t.get("handover") or {}).get("questions", ""), missing=t.get("missing") or [],
+                                stuck=(t.get("handover") or {}).get("status") == "blocked"))
             elif t["status"] == "ready" and not t.get("flow"):
                 out.append(dict(kind="review", task=t["id"], agent=t.get("agent"), title=t["title"]))
             q = (t.get("handover") or {}).get("questions", "").strip()

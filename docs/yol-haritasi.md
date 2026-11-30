@@ -2,7 +2,7 @@
 
 Kaynak: [kiyas-2026-11.md](kiyas-2026-11.md). Sıra şu fikre göre belirlendi: önce indirilen ürüne güven, sonra teslimin kendisi, sonra ekibin kalitesi, en son başkalarına açılmak.
 
-## 0. Bitti (0.8.0, 30 Kasım 2026)
+## 0. Bitti (0.8.0 ve 0.9.0, 30 Kasım 2026)
 
 * Ajan başına model seçimi: Claude için Varsayılan, Opus, Sonnet, Haiku. Codex için hesabın sunduğu model adı. Klasörden aktarılan ajanlar dosyadaki modeli alıyor
 * Ajan kütüphanesi: gstack'ten uyarlanmış 10 hazır uzman, tek tıkla ekibe ekleniyor. Ofis Saati, Plan İnceleyici, Geliştirici, Kod İnceleyici, Güvenlik Denetçisi, Testçi, Tasarım İnceleyici, Dil Editörü, Yayın Sorumlusu, Haftalık Retro
@@ -11,22 +11,38 @@ Kaynak: [kiyas-2026-11.md](kiyas-2026-11.md). Sıra şu fikre göre belirlendi: 
 * Tek sürüm kaynağı, uygulamada görünen sürüm, paketi kaynaktan üreten `paketle.sh`
 * 25 test geçiyor (2 yeni test: kısmi teslim, model ve kütüphane)
 
-## 1. Güven (yaklaşık 1 hafta)
+## 1. Güven · bitti (0.9.0, 30 Kasım 2026)
 
-* 0.8 paketini `paketle.sh` ile üret, README, indirme ve uygulama aynı sürümü göstersin. Sürüm çıkarma koşulu: örnek süreç indirilen paketle baştan sona çalışsın
-* Buffer adımı: "Onay iste", "Teslim et", hedef "Buffer" ayrı seçilsin. Kart "Taslak kaydedildi" ile "2 Aralık 14.00 için zamanlandı" farkını göstersin (Blotato, n8n dersi)
-* Pano iki bölüm: "Senden bekleyenler" sadece sen karar vermeden ilerlemeyen işler. "Başlatabileceklerin" ayrı. İzin kartında önce tek cümlelik etki, komut ayrıntıda
-* Bağımlılıklar adlandırılmış etiket ("Araştırma ×"), kaldırınca sonucu söyle ve geri alma sun (Relevance AI dersi)
-* Tekrar dene düğmesi ne yapacağını söylesin: "Onaylı rehber aynı kalır, yayın ikinci kez gönderilmez" (n8n dersi)
+* Buffer: taslak ile zamanlanmış gönderi ayrı cümlelerle, zamanlanmışta tarih ve saat
+* Pano iki bölüm: "Senden bekleyenler" ve "Başlatabileceklerin"
+* Bağımlılıklar adlandırılmış etiket ("Bekler: 1. İpek ×"), kaldırınca sonucu söylüyor ve "Geri al" sunuyor. Adım silme de geri alınabiliyor
+* Yeniden başlat ne yapacağını söylüyor
+* Koyu tema, renk paleti, küçük animasyonlar ve ekran düzeltmeleri: [tasarim-0.9.md](tasarim-0.9.md)
+* Hâlâ açık: 0.9 paketini `paketle.sh` ile Mac'te üretmek (Burak)
 
-## 2. Teslim önde (yaklaşık 2 hafta)
+## 2. Teslim önde
 
-* Süreç teslim tanımı: her süreç sonunda beklenen dosyaları yazar (örnek: `reels-1.mp4`, `reels-2.mp4`, `metin.md`). Dosya yoksa adım "kısmi" olur
-* Video ve görsel adımı: kodla animasyon (HyperFrames, cinecode) Mac'te MP4'e dönüşür
-* Çıktılar ekranında teslim türüne göre kapak: rehberde başlık ve giriş, videoda oynatıcı, web değişikliğinde önce ve sonra
+Bitti (0.9.0):
+* Süreç adımında "Beklenen dosya" (örn. `*.mp4`). Çıkmazsa "Eksik teslim"
+* Çıktılar ekranında kapaklar: video oynatıcı, görsel, metnin başlığı ve ilk cümleleri
+* 26 test geçiyor
+
+Sırada:
+* Video adımı: kodla animasyon (HyperFrames, cinecode) Mac'te MP4'e dönüşür. Mac'te ffmpeg ve bir tarayıcı motoru gerekiyor
 * Onay penceresinde kontrolcünün bulgusu, kaynağı ve düzeltmenin yeri yan yana (Jasper dersi)
-* Belirli bir yere yorum: rehberin 3. paragrafı, videonun 8. saniyesi. Yorum sorumlu ajana gider (Conductor dersi)
-* Sonra aynı Reels testini yeniden çalıştır ve Chief of Staff'ın elle yaptığı sonuçla yan yana koy
+* Belirli bir yere yorum: rehberin 3. paragrafı, videonun 8. saniyesi (Conductor dersi)
+* Aynı Reels testini yeniden çalıştırıp elle yapılan sonuçla yan yana koymak
+
+## 2b. Ajan geliştirme ve katalog (sıradaki büyük iş)
+
+Hedef: Agora'da bizim yazdığımız ajanlar bir katalogda durur. Müşteri ajanı seçer, hangi motorla çalışacağını seçer (Claude, Codex yani ChatGPT, Gemini), ajan müşterinin kendi aboneliğiyle çalışır.
+
+* Her ajan için değerlendirme: amaç, girdi, çıktı, kontrol kapısı, bilinen hatalar, örnek iyi ve kötü çıktı
+* Talimatları güçlendirme: adım adım yöntem, öz kontrol listesi, teslim biçimi, sınırlar
+* Ajan dosya biçimi tek ve motordan bağımsız: aynı talimat Claude Code, Codex ve Gemini CLI tarafından okunur
+* Gemini motoru: Gemini CLI kullanıcının Google hesabıyla. Agora'ya üçüncü bir sağlayıcı olarak eklenir
+* Her ajanın küçük bir deneme seti olur (3 ile 5 görev). Model ya da talimat değişince aynı set yeniden çalışır, karne güncellenir
+* Lisans ve şartlar: müşteri kendi hesabını kullanır, Agora kullanım satmaz, ürün adında "Claude Code" geçmez
 
 ## 3. Ekip kalitesi (sürekli)
 
@@ -51,6 +67,6 @@ Kaynak: [kiyas-2026-11.md](kiyas-2026-11.md). Sıra şu fikre göre belirlendi: 
 
 ## Bekleyen kararlar (Burak)
 
-1. 0.8 paketini Mac'te bir komutla üretmek (imza Mac'te yapılmalı)
+1. 0.9 paketini Mac'te bir komutla üretmek (imza Mac'te yapılmalı)
 2. Paperclip denemesine bir akşam ayırmak
-3. 2. aşamaya (video adımı) başlamak
+3. Ajan geliştirme ve katalog çalışmasının sırası (2b)
